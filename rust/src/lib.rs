@@ -1,6 +1,6 @@
 //! Rust port of mixtime's Gregorian `chronon_divmod` methods.
 //!
-//! Ported from `R/cal_gregorian.R` in mixtime 0.4.0. The R implementation
+//! Ported from `R/cal_gregorian.R` in mixtime 0.5.2. The R implementation
 //! works on doubles throughout, so this port does too; floor division and
 //! floor modulo are reproduced explicitly (`fdiv`/`fmod` in R/00_utils.R).
 //!

@@ -9,7 +9,7 @@ The package has two layers:
 
 The high-level API is deliberately Pythonic rather than a literal port of R's
 S7/vctrs classes. Observable Gregorian chronon semantics are kept compatible
-with mixtime 0.4.0.
+with mixtime 0.5.2.
 """
 
 from __future__ import annotations

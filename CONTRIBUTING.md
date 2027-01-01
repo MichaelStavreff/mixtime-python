@@ -2,10 +2,14 @@
 
 ## Upstream sync
 
-The port is pinned to CRAN `mixtime` 0.4.0 (`upstream/mixtime`). The procedure
-below was exercised on 2026-10-23 from a **clean shell** (`env -i`, no profile)
-against GitHub `main` (`mixtime 0.4.0.9000`), starting from the pinned CRAN
-`0.4.0` baseline.
+The port is pinned to CRAN `mixtime` **0.5.2** (`upstream/mixtime`). The
+procedure below was first exercised on 2026-10-23 from a **clean shell**
+(`env -i`, no profile) against GitHub `main` (`mixtime 0.4.0.9000`), starting
+from the 0.4.0 baseline. It was used again on 2026-12-31 to update from CRAN
+0.4.0 to CRAN 0.5.2 using the extracted CRAN source and the isolated library
+`/tmp/opencode/Rlib-mixtime052` (with `mixtime` dependencies S7 >= 1.0.0,
+vecvec >= 1.5.0, and tzdb). The current pin is 0.5.2; see `DECISION.md` for the
+Phase A behavior and fixture changes.
 
 1. **Snapshot the current fixtures.** Keep a copy for reconciliation:
    ```sh
@@ -15,8 +19,12 @@ against GitHub `main` (`mixtime 0.4.0.9000`), starting from the pinned CRAN
 2. **Install the new R source into an isolated library.** Do not touch the
    system R library:
    ```sh
-   R_LIBS=/tmp/opencode/Rlib R CMD INSTALL --library=/tmp/opencode/Rlib /path/to/new/mixtime
+   mkdir -p /tmp/opencode/Rlib-mixtime052
+   R_LIBS=/tmp/opencode/Rlib-mixtime052 R CMD INSTALL \
+     --library=/tmp/opencode/Rlib-mixtime052 /path/to/new/mixtime
    ```
+   `mixtime` 0.5.2 needs `S7 (>= 1.0.0)` and `vecvec (>= 1.5.0)` in that
+   library as well; `tzdb` is compiled through cpp11.
 3. **Replace the pinned upstream source.** `upstream/mixtime` is read-only, so
    unlock it first:
    ```sh
@@ -27,7 +35,7 @@ against GitHub `main` (`mixtime 0.4.0.9000`), starting from the pinned CRAN
    ```
 4. **Regenerate the fixtures from the R original:**
    ```sh
-   R_LIBS=/tmp/opencode/Rlib just fixtures
+   R_LIBS=/tmp/opencode/Rlib-mixtime052 just fixtures
    ```
 5. **Rerun both suites.** This rebuilds the Rust extension before pytest:
    ```sh
@@ -45,27 +53,14 @@ against GitHub `main` (`mixtime 0.4.0.9000`), starting from the pinned CRAN
        b = json.loads((before / name).read_text())
        a = json.loads((after / name).read_text())
        if name == "time_model.json":
-           print(name, b["constructors"] == a["constructors"],
-                 b["parsing"] == a["parsing"],
-                 b["cyclical"] == a["cyclical"],
-                 b["durations"] == a["durations"],
-                 b["operations"] == a["operations"],
-                 b["comparisons"] == a["comparisons"],
-                 b["mixed"] == a["mixed"],
-                 b["predicates"] == a["predicates"],
-                 b["components"] == a["components"],
-                 b["compose"] == a["compose"],
-                 b["circsum"] == a["circsum"],
-                 b["granules"] == a["granules"],
-                 b["metadata"] == a["metadata"],
-                 b["timezones"] == a["timezones"],
-                 b["transitions"] == a["transitions"],
-                 b["package_version"], "->", a["package_version"])
+           keys = sorted((set(b) | set(a)) - {"package_version"})
+           diffs = [key for key in keys if a.get(key) != b.get(key)]
+           status = "identical" if not diffs else f"changed: {', '.join(diffs)}"
+           print(name, status, b["package_version"], "->", a["package_version"])
        else:
-           print(name, b["cases"] == a["cases"], b["inputs"] == a["inputs"],
-                 b["package_version"], "->", a["package_version"])
+           same = b.get("cases") == a.get("cases") and b.get("inputs") == a.get("inputs")
+           print(name, same, b.get("package_version"), "->", a.get("package_version"))
    PY
-   ```
    If numeric cases differ, fix the port or document an intentional divergence;
    never loosen a tolerance to hide a diff. If only `package_version` changed,
    the port is numerically compatible.
@@ -84,17 +79,21 @@ env -i HOME="$HOME" PATH="/path/to/just:/usr/bin:/bin" \
   'cd /path/to/pytime && ./benchmarks/sync_timing.sh /path/to/mixtime-main'
 ```
 
-Measured wall-clock on the kernel-only suite at the time (14 Rust tests, 19 Python tests; the suite now also includes the time-model fixtures):
-**24.41 s** total (install + replace 9.57 s, regenerate fixtures 1.15 s,
-Rust + Python suites 13.61 s, reconciliation 0.08 s). Both fixture files had identical `cases` and `inputs`;
-only `package_version` changed (`0.4.0` → `0.4.0.9000`). The rehearsal was then
-reverted to the pinned CRAN `0.4.0` baseline.
+Measured wall-clock on the 2026-10-23 kernel-only 0.4.0.9000 rehearsal
+(14 Rust tests, 19 Python tests; the current suite includes the time-model
+fixtures): **24.41 s** total (install + replace 9.57 s, regenerate fixtures
+1.15 s, Rust + Python suites 13.61 s, reconciliation 0.08 s). Both kernel
+fixture files had identical `cases` and `inputs`; only `package_version` changed
+(`0.4.0` → `0.4.0.9000`). That rehearsal was reverted to the 0.4.0 baseline.
+The current pin is CRAN `0.5.2`, updated on 2026-12-31; its regenerated
+time-model fixtures contain the intentional 0.5.2 behavior changes recorded in
+`DECISION.md`, and both suites pass (14 Rust, 360 Python).
 
 ### Environment-specific dependencies
 
 | Dependency | Value / requirement | Why it matters |
 |---|---|---|
-| `R_LIBS` | `/path/to/Rlib` | mixtime and its R dependencies are not in the system library |
+| `R_LIBS` | `/tmp/opencode/Rlib-mixtime052` (or `/path/to/Rlib`) | mixtime and its R dependencies are not in the system library |
 | `just` | on `PATH` | task entrypoint |
 | `HOME` | your home directory | cargo/uv caches and R's user library (cpp11 headers) |
 | R | 4.6.1, plus `jsonlite` | fixture generation |

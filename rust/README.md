@@ -1,6 +1,6 @@
 # mixtime (Rust port)
 
-Rust port of mixtime 0.4.0's Gregorian `chronon_divmod` methods, from
+Rust port of mixtime 0.5.2's Gregorian `chronon_divmod` methods, from
 `R/cal_gregorian.R`. Built into the `mixtime` Python package as the
 `mixtime._rs` extension by maturin; the Python sources live in `../python`.
 

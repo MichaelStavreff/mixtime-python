@@ -8,6 +8,7 @@ day-and-finer chain, while week and calendar units are otherwise incomparable.
 
 from __future__ import annotations
 
+import warnings
 from math import gcd
 from typing import Any
 
@@ -60,7 +61,16 @@ def chronon_lub(*objects: Any, ptype: Unit | str | None = None) -> Unit:
 
 
 def chronon_common(*objects: Any, ptype: Unit | str | None = None) -> Unit:
-    """Alias for :func:`chronon_glb`, kept for R API familiarity."""
+    """Deprecated alias for :func:`chronon_glb`.
+
+    R mixtime 0.5.x warns on every use because ``chronon_glb()`` names the
+    bound explicitly. Python mirrors that with a ``DeprecationWarning``.
+    """
+    warnings.warn(
+        "chronon_common() is deprecated; use chronon_glb() instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     return chronon_glb(*objects, ptype=ptype)
 
 
@@ -129,9 +139,20 @@ def _bound(units: list[Unit], *, finest: bool) -> Unit:
     raise ValueError("No common chronon found")
 
 
+def _shared_timezone(units: list[Unit]) -> str | None:
+    raw = [None if unit.timezone in (None, "") else unit.timezone for unit in units]
+    if any(tz is None for tz in raw):
+        return None
+    unique = set(raw)
+    if len(unique) == 1:
+        return next(iter(unique))
+    # Differing known zones reconcile at UTC, matching R's
+    # granule_inherit_shared_props().
+    return "UTC"
+
+
 def _make_unit(units: list[Unit], name: str, n: int) -> Unit:
-    timezones = {unit.timezone for unit in units}
-    timezone = next(iter(timezones)) if len(timezones) == 1 else None
+    timezone = _shared_timezone(units)
     calendar = next((unit.calendar for unit in units if unit.calendar), None)
     if calendar is not None and name in calendar:
         return calendar.unit(name, n, tz=timezone)

@@ -55,6 +55,15 @@ class Unit:
     calendar: "Calendar | None" = None
     timezone: str | None = None
 
+    def __post_init__(self) -> None:
+        # R 0.5.x stores whole-number granule sizes as integers so chronons
+        # built from doubles and integers are identical.
+        try:
+            if not isinstance(self.n, bool) and float(self.n).is_integer():
+                object.__setattr__(self, "n", int(self.n))
+        except (TypeError, ValueError):
+            pass
+
     def __call__(self, n: int | float = 1, *, tz: str | None = None) -> "Unit":
         return replace(self, n=n, timezone=tz if tz is not None else self.timezone)
 

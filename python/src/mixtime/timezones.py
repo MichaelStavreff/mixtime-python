@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from .time import Duration, LinearTime, Mixtime, TimeVector, _is_missing
+from .tzconvert import abbreviation_at, has_offset, offset_at, to_utc
 from .units import Unit, cal_gregorian
 
 _EPOCH_DATE = _dt.date(1970, 1, 1)
@@ -183,19 +184,28 @@ def tz_transitions(
 # Time-vector helpers
 
 
+def _chronon_with_context(x: TimeVector) -> Unit:
+    unit = x.chronon
+    if unit.timezone is None and x.timezone not in (None, ""):
+        return Unit(unit.name, unit.n, unit.calendar, x.timezone)
+    return unit
+
+
 def _abbreviation_vector(x: TimeVector, tz: Any) -> list[str]:
     default = [_normalise_zone(x.timezone)] * len(x)
     zones = _zone_values(tz, len(x), default)
     # R converts the chronon to UTC in its own timezone, then asks for the
     # abbreviation in the requested zone. A naive chronon is UTC here.
-    source = _normalise_zone(x.timezone) or "UTC"
+    unit = _chronon_with_context(x)
     out: list[str] = []
     for value, zone in zip(x.values, zones):
         if _is_missing(value) or zone in (None, ""):
             out.append("")
             continue
-        start = _start_utc_seconds(value, x.chronon, x.calendar, source)
-        out.append(_abbreviation_at(start, zone))
+        start = float(
+            to_utc(unit, np.asarray([float(value)]), x.calendar)[0]
+        )
+        out.append(abbreviation_at(start, zone))
     return out
 
 
@@ -204,16 +214,20 @@ def _offset_vector(x: TimeVector, tz: Any) -> Duration:
     zones = _zone_values(tz, len(x), default)
     values = np.zeros(len(x), dtype=np.float64)
     cardinality = _nominal_chronon_seconds(x.chronon)
-    source = _normalise_zone(x.timezone) or "UTC"
+    unit = _chronon_with_context(x)
     for index, (value, zone) in enumerate(zip(x.values, zones)):
-        if _is_missing(value) or zone in (None, "", "UTC", "Etc/UTC"):
+        if _is_missing(value) or zone in (None, "", "UTC"):
             continue
-        start = _start_utc_seconds(value, x.chronon, x.calendar, source)
-        offset = _offset_seconds_at(start, zone)
+        start = float(
+            to_utc(unit, np.asarray([float(value)]), x.calendar)[0]
+        )
+        offset = float(offset_at(np.asarray([start]), zone)[0])
+        if not np.isfinite(offset) or offset == 0:
+            continue
         values[index] = offset / cardinality
     return Duration(
         values,
-        x.chronon,
+        unit,
         discrete=False,
         calendar=x.calendar,
         timezone=x.timezone,
@@ -389,7 +403,7 @@ def _nominal_chronon_seconds(unit: Unit) -> float:
     if name == "year":
         return 365.0 * 86_400.0 * n
     if name == "quarter":
-        return 365.0 / 4.0 * 86_400.0 * n
+        return 3.0 * 31.0 * 86_400.0 * n
     if name == "month":
         return 31.0 * 86_400.0 * n
     if name == "week":
@@ -437,6 +451,11 @@ def _transition_seconds(value: Any, zone: str) -> float:
         raw = value.values[0]
         if _is_missing(raw):
             return float("nan")
+        unit = _chronon_with_context(value)
+        if has_offset(unit.timezone):
+            return float(
+                to_utc(unit, np.asarray([float(raw)]), value.calendar)[0]
+            )
         return _start_utc_seconds(raw, value.chronon, value.calendar, zone)
     if _is_missing(value):
         return float("nan")
@@ -464,15 +483,17 @@ def _transitions_result(
         ),
         "offset_before": Duration(
             np.asarray(before, dtype=np.float64),
-            cal_gregorian.second(1),
+            cal_gregorian.second(1, tz="UTC"),
             discrete=False,
             calendar=cal_gregorian,
+            timezone="UTC",
         ),
         "offset_after": Duration(
             np.asarray(after, dtype=np.float64),
-            cal_gregorian.second(1),
+            cal_gregorian.second(1, tz="UTC"),
             discrete=False,
             calendar=cal_gregorian,
+            timezone="UTC",
         ),
     }
 

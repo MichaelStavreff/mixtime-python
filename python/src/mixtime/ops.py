@@ -22,6 +22,7 @@ from .time import (
     _date_from_day,
     _local_naive_from_seconds,
 )
+from .tzconvert import convert_graph, convert_values, floor_ulp, has_offset, inherit_props, to_local
 from .units import Calendar, Unit
 
 
@@ -184,7 +185,9 @@ def _calendar_step_unit(by: Any, start: TimeVector) -> Unit | None:
         return None
     if float(start.chronon.n) != 1.0:
         return None
-    if start.chronon.name not in {"day", "second"}:
+    if start.chronon.name not in {"day", "second"} and not has_offset(
+        start.chronon.timezone
+    ):
         return None
     unit = _step_unit(by, start)
     if unit is None or unit.name not in _CALENDAR_STEP_UNITS:
@@ -300,6 +303,20 @@ def _seq_calendar_days(
 
 def _seq_local_datetime(x: TimeVector) -> _dt.datetime:
     value = float(x.values[0])
+    if has_offset(x.chronon.timezone):
+        local = float(
+            to_local(x.chronon, np.asarray([value]), x.calendar)[0]
+        )
+        seconds = float(
+            convert_graph(
+                np.asarray([local]),
+                x.chronon,
+                x.calendar.second,
+                x.calendar,
+                discrete=False,
+            )[0]
+        )
+        return _dt.datetime(1970, 1, 1) + _dt.timedelta(seconds=seconds)
     if x.chronon.name == "day":
         base_day = int(np.floor(value))
         fraction = value - base_day
@@ -328,14 +345,17 @@ def _round_to(
         return Mixtime([_round_to(part, granule, rounder) for part in x.parts])
     if not isinstance(x, (LinearTime, CyclicalTime)):
         raise TypeError("rounding is only implemented for linear and cyclical time")
-    unit = _granule_unit(granule, x.calendar)
-    converted = x.calendar.convert(
-        x.values, x.chronon, unit, discrete=False
+    unit = inherit_props(_granule_unit(granule, x.calendar), x.chronon)
+    converted = convert_values(
+        x.values, x.chronon, unit, x.calendar, discrete=False
     )
     rounded = rounder(converted)
-    back = x.calendar.convert(
-        rounded, unit, x.chronon, discrete=False
+    back = convert_values(
+        rounded, unit, x.chronon, x.calendar, discrete=False
     )
+    back = np.asarray(back, dtype=np.float64)
+    if x.discrete:
+        back = np.asarray(floor_ulp(back), dtype=np.float64)
     return x._new(_coerce_values(back, x.discrete))
 
 

@@ -1,5 +1,5 @@
 {
-  "package_version": "0.4.0",
+  "package_version": "0.5.2",
   "constructors": [
     {
       "name": "year_strings",
@@ -44,7 +44,7 @@
       "n": 1,
       "cycle": null,
       "cycle_n": null,
-      "calendar": "cal_isoweek",
+      "calendar": "isoweek",
       "discrete": true,
       "values": [2818, 2820, 2826],
       "formatted": ["2024 W01", "2024 W03", "2024 W09"]
@@ -96,6 +96,18 @@
       "discrete": true,
       "values": 648,
       "formatted": "2024 Jan"
+    },
+    {
+      "name": "year_numeric",
+      "kind": "linear",
+      "chronon": "year",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 54,
+      "formatted": "2024 0.0%"
     },
     {
       "name": "yearmonth_continuous",
@@ -156,6 +168,102 @@
       "discrete": false,
       "values": 1705320000.25,
       "formatted": "2024-01-15 12:00:00 25.0%"
+    },
+    {
+      "name": "date_zoned_strings",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [19737, 19792],
+      "formatted": ["2024-01-15 EST", "2024-03-10 EST"]
+    },
+    {
+      "name": "yearmonth_zoned_strings",
+      "kind": "linear",
+      "chronon": "month",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [648, 650],
+      "formatted": ["2024 Jan EST", "2024 Mar EST"]
+    },
+    {
+      "name": "year_zoned_strings",
+      "kind": "linear",
+      "chronon": "year",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [54, 55],
+      "formatted": ["2024 EST", "2025 EST"]
+    },
+    {
+      "name": "datetime_zoned_strings",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [1710052200, 1710055800],
+      "formatted": ["2024-03-10 01:30:00 EST", "2024-03-10 03:30:00 EDT"]
+    },
+    {
+      "name": "datetime_zoned_gap",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": null,
+      "formatted": "NA"
+    },
+    {
+      "name": "datetime_zoned_ambiguous",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1730611800,
+      "formatted": "2024-11-03 01:30:00 EDT"
+    },
+    {
+      "name": "date_zoned_continuous",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 19737.5,
+      "formatted": "2024-01-15 50.0% EST"
+    },
+    {
+      "name": "datetime_zoned_from_posixct",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1710052200,
+      "formatted": "2024-03-10 01:30:00 EST"
     }
   ],
   "parsing": [
@@ -338,7 +446,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": true,
-      "values": [648, 649, 659],
+      "values": [1, 2, 12],
       "formatted": ["Jan", "Feb", "Dec"]
     },
     {
@@ -350,7 +458,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": true,
-      "values": [19737, 19782, 20088],
+      "values": [15, 60, 366],
       "formatted": ["D15", "D60", "D366"]
     },
     {
@@ -362,7 +470,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": true,
-      "values": [19737, 19782, 20088],
+      "values": [15, 29, 31],
       "formatted": ["D15", "D29", "D31"]
     },
     {
@@ -374,7 +482,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": true,
-      "values": [19737, 19782, 20088],
+      "values": [1, 4, 2],
       "formatted": ["Mon", "Thu", "Tue"]
     },
     {
@@ -384,9 +492,9 @@
       "n": 1,
       "cycle": "isoyear",
       "cycle_n": 1,
-      "calendar": "cal_isoweek",
+      "calendar": "isoweek",
       "discrete": true,
-      "values": [2820, 2826, 2870],
+      "values": [3, 9, 1],
       "formatted": ["W03", "W09", "W01"]
     },
     {
@@ -398,7 +506,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": true,
-      "values": [1705322096, 1705276800],
+      "values": [45296, 0],
       "formatted": ["12:34:56", "00:00:00"]
     },
     {
@@ -410,7 +518,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": false,
-      "values": 648.451612903226,
+      "values": 1.9032258064517,
       "formatted": "Jan 45.2%"
     },
     {
@@ -422,7 +530,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": false,
-      "values": 19737,
+      "values": 15,
       "formatted": "D15 0.0%"
     },
     {
@@ -434,7 +542,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": false,
-      "values": 19737,
+      "values": 15,
       "formatted": "D15 0.0%"
     },
     {
@@ -446,7 +554,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": false,
-      "values": 19737,
+      "values": 1,
       "formatted": "Mon 0.0%"
     },
     {
@@ -458,7 +566,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": false,
-      "values": 19737.5,
+      "values": 2,
       "formatted": "Mon 50.0%"
     },
     {
@@ -468,9 +576,9 @@
       "n": 1,
       "cycle": "isoyear",
       "cycle_n": 1,
-      "calendar": "cal_isoweek",
+      "calendar": "isoweek",
       "discrete": false,
-      "values": 2820,
+      "values": 3,
       "formatted": "W03 0.0%"
     },
     {
@@ -482,7 +590,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": false,
-      "values": 1705322096.25,
+      "values": 45296.5,
       "formatted": "12:34:56 25.0%"
     }
   ],
@@ -530,7 +638,7 @@
       "n": 1,
       "cycle": null,
       "cycle_n": null,
-      "calendar": "cal_isoweek",
+      "calendar": "isoweek",
       "discrete": false,
       "values": [1, 2, 0.5],
       "formatted": ["1.0 weeks", "2.0 weeks", "0.5 weeks"]
@@ -868,7 +976,7 @@
       "n": 1,
       "cycle": null,
       "cycle_n": null,
-      "calendar": "gregorian",
+      "calendar": null,
       "discrete": false,
       "values": 30,
       "formatted": "30.0 days"
@@ -892,7 +1000,7 @@
       "n": 1,
       "cycle": null,
       "cycle_n": null,
-      "calendar": "gregorian",
+      "calendar": null,
       "discrete": false,
       "values": 14,
       "formatted": "14.0 days"
@@ -1028,18 +1136,6 @@
       "discrete": false,
       "values": [19722, 19723],
       "formatted": ["2023-12-31 0.0%", "2024-01-01 0.0%"]
-    },
-    {
-      "name": "number_minus_time",
-      "kind": "linear",
-      "chronon": "day",
-      "n": 1,
-      "cycle": null,
-      "cycle_n": null,
-      "calendar": "gregorian",
-      "discrete": false,
-      "values": [-19722, -19723],
-      "formatted": ["1916-01-03 0.0%", "1916-01-02 0.0%"]
     },
     {
       "name": "time_shift_months",
@@ -1252,7 +1348,7 @@
       "n": 1,
       "cycle": null,
       "cycle_n": null,
-      "calendar": "cal_isoweek",
+      "calendar": "isoweek",
       "discrete": false,
       "values": 2820,
       "formatted": "2024 W03 0.0%"
@@ -1496,6 +1592,114 @@
       "discrete": true,
       "values": [1706711400, 1709217000, 1711891800, 1714483800, 1717162200],
       "formatted": ["2024-01-31 09:30:00 EST", "2024-02-29 09:30:00 EST", "2024-03-31 09:30:00 EDT", "2024-04-30 09:30:00 EDT", "2024-05-31 09:30:00 EDT"]
+    },
+    {
+      "name": "time_shift_zoned_hour_days",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475020,
+      "formatted": "2024-03-10 08h EDT"
+    },
+    {
+      "name": "time_shift_zoned_hour_hours",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475021,
+      "formatted": "2024-03-10 09h EDT"
+    },
+    {
+      "name": "time_shift_zoned_hour_months",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475740,
+      "formatted": "2024-04-09 08h EDT"
+    },
+    {
+      "name": "time_round_zoned_hour_day",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1710046800,
+      "formatted": "2024-03-10 00:00:00 EST"
+    },
+    {
+      "name": "time_floor_zoned_hour_day",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475013,
+      "formatted": "2024-03-10 00h EST"
+    },
+    {
+      "name": "time_ceiling_zoned_hour_day",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475036,
+      "formatted": "2024-03-11 00h EDT"
+    },
+    {
+      "name": "seq_calendar_zoned_hour_days",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [474997, 475020, 475044],
+      "formatted": ["2024-03-09 08h EST", "2024-03-10 08h EDT", "2024-03-11 08h EDT"]
+    },
+    {
+      "name": "seq_zoned_hour_hours",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [474997, 475021],
+      "formatted": ["2024-03-09 08h EST", "2024-03-10 09h EDT"]
+    },
+    {
+      "name": "seq_calendar_zoned_hour_months",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [474085, 474781, 475524, 476244, 476988],
+      "formatted": ["2024-01-31 08h EST", "2024-02-29 08h EST", "2024-03-31 08h EDT", "2024-04-30 08h EDT", "2024-05-31 08h EDT"]
     }
   ],
   "comparisons": [
@@ -1838,8 +2042,8 @@
     },
     {
       "name": "cyclical_shifted",
-      "left": ["Feb", "Apr"],
-      "right": ["Mar", "Feb"],
+      "left": ["Jan", "Mar"],
+      "right": ["Feb", "Jan"],
       "formatted": ["-1.0 months", "2.0 months"],
       "parts": [
         {
@@ -1880,13 +2084,13 @@
       "sorted": ["2024 Jan", "2024 Feb", "2024", "2025"],
       "decreasing": ["2025", "2024", "2024 Feb", "2024 Jan"],
       "min": "2024 Jan",
-      "max": "2025 Jan",
+      "max": "2025",
       "min_chronon": {
         "name": "month",
         "n": 1
       },
       "max_chronon": {
-        "name": "month",
+        "name": "year",
         "n": 1
       },
       "min_discrete": true,
@@ -1898,14 +2102,14 @@
       "order": [2, 1, 4, 3],
       "sorted": ["2024-01-15", "2024 Jan", "2024 Feb", "2024"],
       "decreasing": ["2024", "2024 Feb", "2024 Jan", "2024-01-15"],
-      "min": "2024-01-01",
-      "max": "2024-02-01",
+      "min": "2024-01-15",
+      "max": "2024",
       "min_chronon": {
         "name": "day",
         "n": 1
       },
       "max_chronon": {
-        "name": "day",
+        "name": "year",
         "n": 1
       },
       "min_discrete": true,
@@ -1917,14 +2121,14 @@
       "order": [1, 2, 3],
       "sorted": ["2024 Jan 45.2%", "2024-01-20 0.0%", "2024.41530054645 41.5%"],
       "decreasing": ["2024.41530054645 41.5%", "2024-01-20 0.0%", "2024 Jan 45.2%"],
-      "min": "2024-01-15 0.0%",
-      "max": "2024-06-01 0.0%",
+      "min": "2024 Jan 45.2%",
+      "max": "2024.41530054645 41.5%",
       "min_chronon": {
-        "name": "day",
+        "name": "month",
         "n": 1
       },
       "max_chronon": {
-        "name": "day",
+        "name": "year",
         "n": 1
       },
       "min_discrete": false,
@@ -1936,8 +2140,8 @@
       "order": [2, 4, 3, 1],
       "sorted": ["Jan", "Mar", "Jun", "Dec"],
       "decreasing": ["Dec", "Jun", "Mar", "Jan"],
-      "min": "Mar",
-      "max": "Jan",
+      "min": "Jan",
+      "max": "Dec",
       "min_chronon": {
         "name": "month",
         "n": 1
@@ -1955,14 +2159,14 @@
       "order": [2, 3, 1],
       "sorted": ["Jan", "D153", "Dec"],
       "decreasing": ["Dec", "D153", "Jan"],
-      "min": "D153",
-      "max": "D01",
+      "min": "Jan",
+      "max": "Dec",
       "min_chronon": {
-        "name": "day",
+        "name": "month",
         "n": 1
       },
       "max_chronon": {
-        "name": "day",
+        "name": "month",
         "n": 1
       },
       "min_discrete": true,
@@ -2069,7 +2273,7 @@
           "cycle": null
         },
         "mth": {
-          "values": [673, 674, 686],
+          "values": [2, 3, 3],
           "formatted": ["Feb", "Mar", "Mar"],
           "chronon": {
             "name": "month",
@@ -2086,7 +2290,7 @@
       "name": "date_week",
       "columns": {
         "dow": {
-          "values": [20437, 20438, 20439, 20440],
+          "values": [1, 2, 3, 4],
           "formatted": ["Mon", "Tue", "Wed", "Thu"],
           "chronon": {
             "name": "day",
@@ -2098,7 +2302,7 @@
           }
         },
         "doy": {
-          "values": [20437, 20438, 20439, 20440],
+          "values": [349, 350, 351, 352],
           "formatted": ["D349", "D350", "D351", "D352"],
           "chronon": {
             "name": "day",
@@ -2124,7 +2328,7 @@
           "cycle": null
         },
         "mth": {
-          "values": 650,
+          "values": 3,
           "formatted": "Mar",
           "chronon": {
             "name": "month",
@@ -2136,7 +2340,7 @@
           }
         },
         "dom": {
-          "values": 19797,
+          "values": 15,
           "formatted": "D15",
           "chronon": {
             "name": "day",
@@ -2148,7 +2352,7 @@
           }
         },
         "hod": {
-          "values": 475140,
+          "values": 12,
           "formatted": "h12",
           "chronon": {
             "name": "hour",
@@ -2160,7 +2364,7 @@
           }
         },
         "min": {
-          "values": 28508434,
+          "values": 34,
           "formatted": "m34",
           "chronon": {
             "name": "minute",
@@ -2172,7 +2376,7 @@
           }
         },
         "sec": {
-          "values": 1710506096,
+          "values": 56,
           "formatted": "s56",
           "chronon": {
             "name": "second",
@@ -2184,7 +2388,7 @@
           }
         },
         "mq": {
-          "values": 650,
+          "values": 2,
           "formatted": "M2",
           "chronon": {
             "name": "month",
@@ -2196,7 +2400,7 @@
           }
         },
         "qy": {
-          "values": 216,
+          "values": 1,
           "formatted": "Q1",
           "chronon": {
             "name": "quarter",
@@ -2239,7 +2443,7 @@
           "cycle": null
         },
         "mth": {
-          "values": 648.451612903226,
+          "values": 1.9032258064517,
           "formatted": "Jan 45.2%",
           "chronon": {
             "name": "month",
@@ -2251,7 +2455,7 @@
           }
         },
         "dom": {
-          "values": 19737,
+          "values": 15,
           "formatted": "D15 0.0%",
           "chronon": {
             "name": "day",
@@ -2259,6 +2463,192 @@
           },
           "cycle": {
             "name": "month",
+            "n": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "zoned_datetime",
+      "columns": {
+        "yr": {
+          "values": [54, 54],
+          "formatted": ["2024 EST", "2024 EST"],
+          "chronon": {
+            "name": "year",
+            "n": 1
+          },
+          "cycle": null
+        },
+        "mth": {
+          "values": [3, 3],
+          "formatted": ["Mar EST", "Mar EST"],
+          "chronon": {
+            "name": "month",
+            "n": 1
+          },
+          "cycle": {
+            "name": "year",
+            "n": 1
+          }
+        },
+        "dom": {
+          "values": [10, 10],
+          "formatted": ["D10 EST", "D10 EST"],
+          "chronon": {
+            "name": "day",
+            "n": 1
+          },
+          "cycle": {
+            "name": "month",
+            "n": 1
+          }
+        },
+        "hod": {
+          "values": [1, 3],
+          "formatted": ["h01 EST", "h03 EDT"],
+          "chronon": {
+            "name": "hour",
+            "n": 1
+          },
+          "cycle": {
+            "name": "day",
+            "n": 1
+          }
+        },
+        "md": {
+          "values": [30, 30],
+          "formatted": ["m30 EST", "m30 EDT"],
+          "chronon": {
+            "name": "minute",
+            "n": 1
+          },
+          "cycle": {
+            "name": "hour",
+            "n": 1
+          }
+        },
+        "sec": {
+          "values": [0, 0],
+          "formatted": ["s00 EST", "s00 EDT"],
+          "chronon": {
+            "name": "second",
+            "n": 1
+          },
+          "cycle": {
+            "name": "minute",
+            "n": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "zoned_datetime_continuous",
+      "columns": {
+        "yr": {
+          "values": [54, 54],
+          "formatted": ["2024 EST", "2024 EST"],
+          "chronon": {
+            "name": "year",
+            "n": 1
+          },
+          "cycle": null
+        },
+        "mth": {
+          "values": [3, 3],
+          "formatted": ["Mar EST", "Mar EST"],
+          "chronon": {
+            "name": "month",
+            "n": 1
+          },
+          "cycle": {
+            "name": "year",
+            "n": 1
+          }
+        },
+        "dom": {
+          "values": [10, 10],
+          "formatted": ["D10 EST", "D10 EST"],
+          "chronon": {
+            "name": "day",
+            "n": 1
+          },
+          "cycle": {
+            "name": "month",
+            "n": 1
+          }
+        },
+        "hod": {
+          "values": [1, 3],
+          "formatted": ["h01 EST", "h03 EDT"],
+          "chronon": {
+            "name": "hour",
+            "n": 1
+          },
+          "cycle": {
+            "name": "day",
+            "n": 1
+          }
+        },
+        "md": {
+          "values": [30, 30],
+          "formatted": ["m30 EST", "m30 EDT"],
+          "chronon": {
+            "name": "minute",
+            "n": 1
+          },
+          "cycle": {
+            "name": "hour",
+            "n": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "zoned_date",
+      "columns": {
+        "yr": {
+          "values": 54,
+          "formatted": "2024 EST",
+          "chronon": {
+            "name": "year",
+            "n": 1
+          },
+          "cycle": null
+        },
+        "mth": {
+          "values": 1,
+          "formatted": "Jan EST",
+          "chronon": {
+            "name": "month",
+            "n": 1
+          },
+          "cycle": {
+            "name": "year",
+            "n": 1
+          }
+        },
+        "dom": {
+          "values": 15,
+          "formatted": "D15 EST",
+          "chronon": {
+            "name": "day",
+            "n": 1
+          },
+          "cycle": {
+            "name": "month",
+            "n": 1
+          }
+        },
+        "dow": {
+          "values": 1,
+          "formatted": "Mon EST",
+          "chronon": {
+            "name": "day",
+            "n": 1
+          },
+          "cycle": {
+            "name": "week",
             "n": 1
           }
         }
@@ -2288,23 +2678,10 @@
     },
     {
       "name": "month",
-      "values": 2,
+      "values": 3,
       "formatted": "Mar",
       "chronon": {
         "name": "month",
-        "n": 1
-      },
-      "cycle": {
-        "name": "year",
-        "n": 1
-      }
-    },
-    {
-      "name": "day_month",
-      "values": 73,
-      "formatted": "D74",
-      "chronon": {
-        "name": "day",
         "n": 1
       },
       "cycle": {
@@ -2328,6 +2705,119 @@
       "formatted": "2024-03-15",
       "chronon": {
         "name": "day",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_ambiguous_earliest",
+      "values": [29588610, 29588610],
+      "formatted": ["2026-04-05 02:30 AEDT", "2026-04-05 02:30 AEDT"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_ambiguous_latest",
+      "values": [29588670, 29588670],
+      "formatted": ["2026-04-05 02:30 AEST", "2026-04-05 02:30 AEST"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_ambiguous_offset",
+      "values": [29588610, 29588670],
+      "formatted": ["2026-04-05 02:30 AEDT", "2026-04-05 02:30 AEST"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_ambiguous_abbrev",
+      "values": [29588610, 29588670],
+      "formatted": ["2026-04-05 02:30 AEDT", "2026-04-05 02:30 AEST"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_ambiguous_reject",
+      "values": [null, null],
+      "formatted": ["NA", "NA"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_ambiguous_root_absolute",
+      "values": [29588610, 29588670],
+      "formatted": ["2026-04-05 02:30 AEDT", "2026-04-05 02:30 AEST"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_free_minute_day",
+      "values": [150, 150],
+      "formatted": ["02:30", "02:30"],
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": {
+        "name": "day",
+        "n": 1
+      }
+    },
+    {
+      "name": "zoned_gap_clamp",
+      "values": 29326530,
+      "formatted": "2025-10-05 01:30 AEST",
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_gap_offset_aest",
+      "values": 29326590,
+      "formatted": "2025-10-05 03:30 AEDT",
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_gap_offset_aedt",
+      "values": 29326530,
+      "formatted": "2025-10-05 01:30 AEST",
+      "chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "cycle": null
+    },
+    {
+      "name": "zoned_gap_offset_hours10",
+      "values": 29326590,
+      "formatted": "2025-10-05 03:30 AEDT",
+      "chronon": {
+        "name": "minute",
         "n": 1
       },
       "cycle": null
@@ -2655,12 +3145,12 @@
       "name": "ny_yearquarter",
       "tz_name": "America/New_York",
       "abbreviation": "EST",
-      "offset_values": -0.00228310502283105,
+      "offset_values": -0.00224014336917563,
       "offset_chronon": {
         "name": "quarter",
         "n": 1
       },
-      "offset_formatted": "-0.002283105 quarters"
+      "offset_formatted": "-0.002240143 quarters"
     },
     {
       "name": "ny_year",
@@ -2696,6 +3186,39 @@
       "offset_formatted": "-5.0 hours"
     },
     {
+      "name": "kolkata_hour",
+      "tz_name": "Asia/Kolkata",
+      "abbreviation": "IST",
+      "offset_values": 5.5,
+      "offset_chronon": {
+        "name": "hour",
+        "n": 1
+      },
+      "offset_formatted": "5.5 hours"
+    },
+    {
+      "name": "st_johns_hour",
+      "tz_name": "America/St_Johns",
+      "abbreviation": "NST",
+      "offset_values": -3.5,
+      "offset_chronon": {
+        "name": "hour",
+        "n": 1
+      },
+      "offset_formatted": "-3.5 hours"
+    },
+    {
+      "name": "kathmandu_minute",
+      "tz_name": "Asia/Kathmandu",
+      "abbreviation": "+0545",
+      "offset_values": 345,
+      "offset_chronon": {
+        "name": "minute",
+        "n": 1
+      },
+      "offset_formatted": "345.0 minutes"
+    },
+    {
       "name": "mixed",
       "tz_name": ["America/New_York", "America/New_York", "America/New_York"],
       "abbreviation": ["EST", "EST", "EST"],
@@ -2725,6 +3248,18 @@
       "time": [],
       "offset_before": [],
       "offset_after": []
+    }
+  ],
+  "timezone_formats": [
+    {
+      "name": "zoned_datetime_custom",
+      "format": "{lin(year)}-{cyc(month,year,label=TRUE,abbreviate=TRUE)}-{cyc(day,month)} {cyc(hour,day)}:{cyc(minute,hour)}:{cyc(second,minute)} {tz(.time)}",
+      "formatted": ["2024-Mar-10 01:30:00 EST", "2024-Mar-10 03:30:00 EDT"]
+    },
+    {
+      "name": "zoned_date_custom",
+      "format": "{lin(year)}-{cyc(month,year,label=TRUE,abbreviate=TRUE)}-{cyc(day,month)} {tz(.time)}",
+      "formatted": "2024-Jan-15 EST"
     }
   ],
   "uniqueness": [
@@ -2785,7 +3320,7 @@
       "cycle_n": 1,
       "calendar": "gregorian",
       "discrete": true,
-      "values": [648, 650],
+      "values": [1, 3],
       "formatted": ["Jan", "Mar"]
     }
   ],

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import warnings
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -66,6 +67,7 @@ CONSTRUCTOR_INPUTS = {
     ),
     "yearmonth_numeric_double": (mt.yearmonth, 648.0, None),
     "yearmonth_numeric_integer": (mt.yearmonth, 648, None),
+    "year_numeric": (mt.year, 2024.0, None),
     "yearmonth_continuous": (mt.yearmonth, dt.date(2024, 1, 15), False),
     "yearquarter_continuous": (mt.yearquarter, dt.date(2024, 2, 15), False),
     "year_continuous": (mt.year, dt.date(2024, 7, 1), False),
@@ -78,10 +80,51 @@ CONSTRUCTOR_INPUTS = {
 }
 
 
+ZONED_CONSTRUCTOR_INPUTS = {
+    "date_zoned_strings": lambda: mt.date(
+        ["2024-01-15", "2024-03-10"], tz="America/New_York"
+    ),
+    "yearmonth_zoned_strings": lambda: mt.yearmonth(
+        ["2024-01", "2024-03"], tz="America/New_York"
+    ),
+    "year_zoned_strings": lambda: mt.year(
+        ["2024", "2025"], tz="America/New_York"
+    ),
+    "datetime_zoned_strings": lambda: mt.datetime(
+        ["2024-03-10 01:30:00", "2024-03-10 03:30:00"],
+        tz="America/New_York",
+    ),
+    "datetime_zoned_gap": lambda: mt.datetime(
+        "2024-03-10 02:30:00", tz="America/New_York"
+    ),
+    "datetime_zoned_ambiguous": lambda: mt.datetime(
+        "2024-11-03 01:30:00", tz="America/New_York"
+    ),
+    "date_zoned_continuous": lambda: mt.date(
+        dt.datetime(
+            2024, 1, 15, 12, tzinfo=ZoneInfo("America/New_York")
+        ),
+        discrete=False,
+    ),
+    "datetime_zoned_from_posixct": lambda: mt.datetime(
+        dt.datetime(
+            2024, 3, 10, 1, 30, tzinfo=ZoneInfo("America/New_York")
+        )
+    ),
+}
+
+
 @pytest.mark.parametrize("case", FIXTURES["constructors"], ids=lambda c: c["name"])
 def test_constructors(case):
-    constructor, data, discrete = CONSTRUCTOR_INPUTS[case["name"]]
-    actual = constructor(data, discrete=discrete)
+    if case["name"] in ZONED_CONSTRUCTOR_INPUTS:
+        if case["name"] == "datetime_zoned_gap":
+            with pytest.warns(UserWarning, match="does not exist in time zone"):
+                actual = ZONED_CONSTRUCTOR_INPUTS[case["name"]]()
+        else:
+            actual = ZONED_CONSTRUCTOR_INPUTS[case["name"]]()
+    else:
+        constructor, data, discrete = CONSTRUCTOR_INPUTS[case["name"]]
+        actual = constructor(data, discrete=discrete)
     _assert_values(actual.values, _expected_values(case))
     _assert_formatted(actual.format(), case["formatted"])
     _assert_metadata(actual, case)
@@ -167,7 +210,7 @@ CYCLICAL_INPUTS = {
 def test_cyclical(case):
     constructor, data, discrete = CYCLICAL_INPUTS[case["name"]]
     actual = constructor(data, discrete=discrete)
-    _assert_values(actual.values, _expected_values(case))
+    _assert_values(actual.as_numeric(), _expected_values(case))
     _assert_formatted(actual.format(), case["formatted"])
     assert actual.kind == "cyclical"
     _assert_metadata(actual, case)
@@ -276,7 +319,6 @@ OPERATION_INPUTS = {
     "time_plus_number": lambda: mt.date(["2024-01-01", "2024-01-02"]) + 1.0,
     "number_plus_time": lambda: 1.0 + mt.date(["2024-01-01", "2024-01-02"]),
     "time_minus_number": lambda: mt.date(["2024-01-01", "2024-01-02"]) - 1.0,
-    "number_minus_time": lambda: 1.0 - mt.date(["2024-01-01", "2024-01-02"]),
     "time_shift_months": lambda: mt.time_shift(
         mt.yearmonth(["2024-01", "2024-02", "2024-07", "2024-12"]),
         mt.months(1),
@@ -328,6 +370,78 @@ OPERATION_INPUTS = {
     "time_shift_melbourne_ambiguous": lambda: mt.time_shift(
         mt.datetime("2025-04-05 02:30:00", tz="Australia/Melbourne"),
         mt.days(1),
+    ),
+    "time_shift_zoned_hour_days": lambda: mt.time_shift(
+        mt.linear_time(
+            mt.datetime("2024-03-09 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        mt.days(1),
+    ),
+    "time_shift_zoned_hour_hours": lambda: mt.time_shift(
+        mt.linear_time(
+            mt.datetime("2024-03-09 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        mt.hours(24),
+    ),
+    "time_shift_zoned_hour_months": lambda: mt.time_shift(
+        mt.linear_time(
+            mt.datetime("2024-03-09 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        mt.months(1),
+    ),
+    "time_round_zoned_hour_day": lambda: mt.time_round(
+        mt.datetime("2024-03-10 08:00:00", tz="America/New_York"),
+        mt.cal_gregorian.day(1),
+    ),
+    "time_floor_zoned_hour_day": lambda: mt.time_floor(
+        mt.linear_time(
+            mt.datetime("2024-03-10 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        "day",
+    ),
+    "time_ceiling_zoned_hour_day": lambda: mt.time_ceiling(
+        mt.linear_time(
+            mt.datetime("2024-03-10 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        "day",
+    ),
+    "seq_calendar_zoned_hour_days": lambda: mt.seq(
+        mt.linear_time(
+            mt.datetime("2024-03-09 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        mt.linear_time(
+            mt.datetime("2024-03-11 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        by="day",
+    ),
+    "seq_zoned_hour_hours": lambda: mt.seq(
+        mt.linear_time(
+            mt.datetime("2024-03-09 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        mt.linear_time(
+            mt.datetime("2024-03-11 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        by=mt.hours(24),
+    ),
+    "seq_calendar_zoned_hour_months": lambda: mt.seq(
+        mt.linear_time(
+            mt.datetime("2024-01-31 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        mt.linear_time(
+            mt.datetime("2024-05-31 08:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        ),
+        by="month",
     ),
     "date_timezone_utc": lambda: mt.date(
         dt.datetime(
@@ -466,7 +580,7 @@ UNIQUENESS_INPUTS = {
 @pytest.mark.parametrize("case", FIXTURES["uniqueness"], ids=lambda c: c["name"])
 def test_unique(case):
     actual = UNIQUENESS_INPUTS[case["name"]]()
-    _assert_values(actual.values, _expected_values(case))
+    _assert_values(actual.as_numeric(), _expected_values(case))
     _assert_formatted(actual.format(), case["formatted"])
     _assert_metadata(actual, case)
 
@@ -529,11 +643,45 @@ def test_time_vector_numeric_arithmetic_preserves_chronon():
     assert (x + 1).format() == ["2024-01-02", "2024-01-03"]
     assert (x + 1).discrete is True
     assert (x + 1.0).discrete is False
-    assert (1 - x).format() == ["1916-01-03", "1916-01-02"]
-    assert (1 - x).discrete is True
+    # R 0.5.2 rejects subtracting a time point from a number.
+    with pytest.raises(TypeError, match="subtract a time point"):
+        1 - x
 
     with pytest.raises(ValueError, match="calendar and fixed units"):
         mt.months(1) / mt.days(1)
+
+
+def test_as_numeric_matches_r_cycle_positions_and_keeps_raw_values():
+    months = mt.month_of_year(["2024-01-15", "2024-02-29", "2024-12-31"])
+    assert months.values.tolist() == [648, 649, 659]
+    assert months.as_numeric().tolist() == [1, 2, 12]
+    assert months.format() == ["Jan", "Feb", "Dec"]
+
+
+def test_numeric_year_uses_calendar_years():
+    assert mt.year(2024).format() == ["2024"]
+    assert mt.year(2024).values.tolist() == [54]
+    assert mt.year([2024, 2025], discrete=False).format() == [
+        "2024 0.0%",
+        "2025 0.0%",
+    ]
+
+
+def test_discrete_conversion_requires_nesting():
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.yearmonth(mt.yearweek("2024-W03"))
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.day_of_week(mt.yearmonth("2024-01-15"))
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.yearweek("2024-W03").astype("month")
+
+    # Continuous values are instants and may convert across irregular units.
+    continuous_week = mt.yearweek(dt.date(2024, 1, 15), discrete=False)
+    assert mt.yearmonth(continuous_week, discrete=False).format() == [
+        "2024 Jan 45.2%"
+    ]
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.date(mt.yearweek("2024-W03"))
 
 
 COMPARISON_INPUTS = {
@@ -697,8 +845,8 @@ MIXED_ARITHMETIC_INPUTS = {
         mt.mixtime(mt.yearmonth([None, "2024-03"])),
     ),
     "cyclical_shifted": lambda: (
-        mt.mixtime(mt.month_of_year([1, 3])),
-        mt.mixtime(mt.month_of_year([2, 1])),
+        mt.mixtime(mt.month_of_year(["2024-01-15", "2024-03-15"])),
+        mt.mixtime(mt.month_of_year(["2024-02-15", "2024-01-15"])),
     ),
 }
 
@@ -784,7 +932,7 @@ ORDERING_INPUTS = {
     "linear_continuous_mixed": lambda: mt.mixtime(
         mt.yearmonth([648 + 14 / 31], discrete=False),
         mt.date([19742], discrete=False),
-        mt.year([54 + 152 / 366], discrete=False),
+        mt.year([2024 + 152 / 366], discrete=False),
     ),
     "cyclical_months": lambda: mt.mixtime(
         mt.month_of_year(["2024-12-15", "2025-01-15", "2024-06-15"]),
@@ -1092,6 +1240,46 @@ COMPONENT_INPUTS = {
         mth=mt.cyc("month", "year"),
         dom=mt.cyc("day", "month"),
     ),
+    "zoned_datetime": lambda: mt.time_components(
+        mt.datetime(
+            ["2024-03-10 01:30:00", "2024-03-10 03:30:00"],
+            tz="America/New_York",
+        ),
+        yr=mt.lin("year"),
+        mth=mt.cyc("month", "year"),
+        dom=mt.cyc("day", "month"),
+        hod=mt.cyc("hour", "day"),
+        md=mt.cyc("minute", "hour"),
+        sec=mt.cyc("second", "minute"),
+    ),
+    "zoned_datetime_continuous": lambda: mt.time_components(
+        mt.datetime(
+            [
+                dt.datetime(
+                    2024, 3, 10, 1, 30,
+                    tzinfo=ZoneInfo("America/New_York"),
+                ),
+                dt.datetime(
+                    2024, 3, 10, 3, 30,
+                    tzinfo=ZoneInfo("America/New_York"),
+                ),
+            ],
+            tz="America/New_York",
+            discrete=False,
+        ),
+        yr=mt.lin("year"),
+        mth=mt.cyc("month", "year"),
+        dom=mt.cyc("day", "month"),
+        hod=mt.cyc("hour", "day"),
+        md=mt.cyc("minute", "hour"),
+    ),
+    "zoned_date": lambda: mt.time_components(
+        mt.date("2024-01-15", tz="America/New_York"),
+        yr=mt.lin("year"),
+        mth=mt.cyc("month", "year"),
+        dom=mt.cyc("day", "month"),
+        dow=mt.cyc("day", "week"),
+    ),
 }
 
 
@@ -1101,7 +1289,7 @@ def test_components(case):
     assert list(actual) == list(case["columns"])
     for name, expected in case["columns"].items():
         column = actual[name]
-        _assert_values(column.values, _expected_values(expected))
+        _assert_values(column.as_numeric(), _expected_values(expected))
         _assert_formatted(column.format(), expected["formatted"])
         assert column.chronon.name == expected["chronon"]["name"]
         assert float(column.chronon.n) == float(expected["chronon"]["n"])
@@ -1121,15 +1309,108 @@ COMPOSE_INPUTS = {
     ),
     "year": lambda: mt.time_compose(mt.lin("year", 1980)),
     "month": lambda: mt.time_compose(mt.cyc("month", "year", 3)),
-    "day_month": lambda: mt.time_compose(
-        mt.cyc("day", "month", 15), mt.cyc("month", "year", 3)
-    ),
     "multi_unit": lambda: mt.time_compose(
         mt.lin(mt.cal_gregorian.month(3), 3),
         mt.cyc(mt.cal_gregorian.month(1), mt.cal_gregorian.month(3), 3),
     ),
     "tagged": lambda: _compose_tagged(),
+    "zoned_ambiguous_earliest": lambda: _compose_zoned_ambiguous_earliest(),
+    "zoned_ambiguous_latest": lambda: _compose_zoned_ambiguous(
+        on_ambiguous="latest"
+    ),
+    "zoned_ambiguous_offset": lambda: _compose_zoned_ambiguous(
+        offset="duration"
+    ),
+    "zoned_ambiguous_abbrev": lambda: _compose_zoned_ambiguous(
+        offset=["AEDT", "AEST"]
+    ),
+    "zoned_ambiguous_reject": lambda: _compose_zoned_ambiguous_reject(),
+    "zoned_ambiguous_root_absolute": lambda: _compose_zoned_root_absolute(),
+    "zoned_free_minute_day": lambda: _compose_zoned_free(),
+    "zoned_gap_clamp": lambda: _compose_zoned_gap(),
+    "zoned_gap_offset_aest": lambda: _compose_zoned_gap(offset="AEST"),
+    "zoned_gap_offset_aedt": lambda: _compose_zoned_gap(offset="AEDT"),
+    "zoned_gap_offset_hours10": lambda: _compose_zoned_gap(
+        offset=mt.hours(10)
+    ),
 }
+
+
+def _zoned_ambiguous_vector():
+    mel = "Australia/Melbourne"
+    first = mt.datetime("2026-04-05 01:30:00", tz=mel) + mt.hours(1)
+    second = mt.datetime("2026-04-05 01:30:00", tz=mel) + mt.hours(2)
+    return mt.LinearTime(
+        [first.values[0], second.values[0]],
+        first.chronon,
+        discrete=True,
+        calendar=first.calendar,
+        timezone=first.timezone,
+    )
+
+
+def _compose_zoned_ambiguous(**kwargs):
+    x = _zoned_ambiguous_vector()
+    parts = mt.time_components(
+        x,
+        d=mt.lin("day"),
+        h=mt.cyc("hour", "day"),
+        m=mt.cyc("minute", "hour"),
+    )
+    offset = kwargs.pop("offset", None)
+    if offset == "duration":
+        offset = mt.tz_offset(x)
+    return mt.time_compose(parts["d"], parts["h"], parts["m"], offset=offset, **kwargs)
+
+
+def _compose_zoned_ambiguous_earliest():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return _compose_zoned_ambiguous()
+
+
+def _compose_zoned_ambiguous_reject():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return _compose_zoned_ambiguous(on_ambiguous="reject")
+
+
+def _compose_zoned_root_absolute():
+    x = _zoned_ambiguous_vector()
+    parts = mt.time_components(
+        x,
+        h=mt.lin("hour"),
+        m=mt.cyc("minute", "hour"),
+    )
+    return mt.time_compose(parts["h"], parts["m"])
+
+
+def _compose_zoned_free():
+    x = _zoned_ambiguous_vector()
+    parts = mt.time_components(
+        x,
+        d=mt.lin("day"),
+        h=mt.cyc("hour", "day"),
+        m=mt.cyc("minute", "hour"),
+    )
+    return mt.time_compose(parts["h"], parts["m"])
+
+
+def _compose_zoned_gap(**kwargs):
+    mel = "Australia/Melbourne"
+    cal = mt.cal_gregorian
+    day = mt.time_components(
+        mt.date("2025-10-05", tz=mel), d=mt.lin("day")
+    )["d"]
+    hu = mt.Unit("hour", 1, cal, mel)
+    du = mt.Unit("day", 1, cal, mel)
+    mu = mt.Unit("minute", 1, cal, mel)
+    return mt.time_compose(
+        day,
+        mt.cyc(hu, du, 3),
+        mt.cyc(mu, hu, 31),
+        **kwargs,
+    )
 
 
 def _compose_tagged():
@@ -1145,7 +1426,7 @@ def _compose_tagged():
 @pytest.mark.parametrize("case", FIXTURES["compose"], ids=lambda c: c["name"])
 def test_compose(case):
     actual = COMPOSE_INPUTS[case["name"]]()
-    _assert_values(actual.values, _expected_values(case))
+    _assert_values(actual.as_numeric(), _expected_values(case))
     _assert_formatted(actual.format(), case["formatted"])
     assert actual.chronon.name == case["chronon"]["name"]
     assert float(actual.chronon.n) == float(case["chronon"]["n"])
@@ -1176,6 +1457,13 @@ def test_components_and_compose_python_api():
 
     with pytest.raises(ValueError, match="Invalid position"):
         mt.time_compose(mt.lin("year", 1980), mt.cyc("month", "year", 13))
+    with pytest.raises(ValueError, match="without a lin\\(\\) component"):
+        mt.time_compose(mt.cyc("day", "month", 15), mt.cyc("month", "year", 3))
+    # Fixed-length cyclical chains still compose without a linear anchor.
+    composed_fixed = mt.time_compose(
+        mt.cyc("month", "quarter", 3), mt.cyc("quarter", "year", 1)
+    )
+    assert composed_fixed.format() == ["Mar"]
     with pytest.raises(ValueError, match="at least one component"):
         mt.time_components(mt.date("2024-01-01"))
     with pytest.raises(TypeError, match="need values"):
@@ -1227,6 +1515,16 @@ def _assert_unit(actual, expected):
     assert float(actual.n) == float(expected["n"])
 
 
+def test_chronon_common_is_deprecated_alias():
+    with pytest.warns(DeprecationWarning, match="chronon_glb"):
+        unit = mt.chronon_common(
+            mt.yearmonth("2024-01"), mt.date("2024-01-01")
+        )
+    assert unit.name == "day"
+    assert mt.cal_gregorian.month(3.0).n == 3
+    assert isinstance(mt.cal_gregorian.month(3.0).n, int)
+
+
 @pytest.mark.parametrize("case", FIXTURES["granules"], ids=lambda c: c["name"])
 def test_chronon_bounds(case):
     inputs = GRANULE_INPUTS[case["name"]]()
@@ -1250,7 +1548,8 @@ def test_circsum_default_step_and_chronon_helpers():
     mixed = mt.mixtime(mt.yearmonth("2024-01"), mt.date("2024-01-01"))
     _assert_unit(mt.chronon_glb(mixed), {"name": "day", "n": 1})
     _assert_unit(mt.chronon_lub(mixed), {"name": "month", "n": 1})
-    _assert_unit(mt.chronon_common(mixed), {"name": "day", "n": 1})
+    with pytest.warns(DeprecationWarning, match="chronon_glb"):
+        _assert_unit(mt.chronon_common(mixed), {"name": "day", "n": 1})
 
     _assert_unit(
         mt.chronon_glb(mt.yearmonth("2024-01"), ptype="day"),
@@ -1458,7 +1757,7 @@ def test_offset_date_strings_convert_to_requested_timezone():
     assert mt.date("2024-01-15T23:00:00-05:00").format() == ["2024-01-16"]
     assert mt.date(
         "2024-01-15T23:00:00-05:00", tz="America/New_York"
-    ).format() == ["2024-01-15"]
+    ).format() == ["2024-01-15 EST"]
     assert mt.yearweek("2024-01-15T23:00:00-05:00").format() == ["2024 W03"]
 
 
@@ -1554,6 +1853,15 @@ TIMEZONE_INPUTS = {
     "ny_hour": lambda: mt.linear_time(
         1, mt.cal_gregorian.hour(1, tz="America/New_York")
     ),
+    "kolkata_hour": lambda: mt.linear_time(
+        473695, mt.cal_gregorian.hour(1, tz="Asia/Kolkata")
+    ),
+    "st_johns_hour": lambda: mt.linear_time(
+        473703, mt.cal_gregorian.hour(1, tz="America/St_Johns")
+    ),
+    "kathmandu_minute": lambda: mt.linear_time(
+        28421655, mt.cal_gregorian.minute(1, tz="Asia/Kathmandu")
+    ),
     "mixed": lambda: mt.mixtime(
         mt.datetime("2024-01-15 12:00:00", tz="America/New_York"),
         mt.date("2024-01-15", tz="America/New_York"),
@@ -1579,6 +1887,64 @@ def test_timezones(case):
         assert offset.chronon.name == case["offset_chronon"]["name"]
         assert float(offset.chronon.n) == float(case["offset_chronon"]["n"])
     _assert_formatted(offset.format(), case["offset_formatted"])
+
+
+TIMEZONE_FORMAT_INPUTS = {
+    "zoned_datetime_custom": lambda: mt.datetime(
+        ["2024-03-10 01:30:00", "2024-03-10 03:30:00"],
+        tz="America/New_York",
+    ),
+    "zoned_date_custom": lambda: mt.date(
+        "2024-01-15", tz="America/New_York"
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["timezone_formats"], ids=lambda c: c["name"]
+)
+def test_timezone_format_tokens(case):
+    x = TIMEZONE_FORMAT_INPUTS[case["name"]]()
+    _assert_formatted(x.format(case["format"]), case["formatted"])
+
+
+def test_compose_timezone_warnings_and_errors():
+    x = _zoned_ambiguous_vector()
+    parts = mt.time_components(
+        x,
+        d=mt.lin("day"),
+        h=mt.cyc("hour", "day"),
+        m=mt.cyc("minute", "hour"),
+    )
+    with pytest.warns(UserWarning, match="ambiguous in time zone"):
+        earliest = mt.time_compose(parts["d"], parts["h"], parts["m"])
+    assert earliest.format() == [
+        "2026-04-05 02:30 AEDT",
+        "2026-04-05 02:30 AEDT",
+    ]
+    with pytest.warns(UserWarning, match="replaced with `NA`"):
+        rejected = mt.time_compose(
+            parts["d"], parts["h"], parts["m"], on_ambiguous="reject"
+        )
+    assert rejected.format() == ["NA", "NA"]
+    with pytest.raises(ValueError, match="ambiguous in time zone"):
+        mt.time_compose(
+            parts["d"], parts["h"], parts["m"], on_ambiguous="error"
+        )
+    with pytest.raises(ValueError, match="doesn't match the UTC offset"):
+        mt.time_compose(
+            parts["d"], parts["h"], parts["m"], offset=mt.hours(5)
+        )
+    with pytest.raises(ValueError, match="duration of fixed length"):
+        mt.time_compose(
+            parts["d"], parts["h"], parts["m"], offset=mt.months(1)
+        )
+    with pytest.raises(ValueError, match="time zone aware"):
+        mt.time_compose(
+            mt.lin("year", 1980),
+            mt.cyc("month", "year", 3),
+            offset=mt.hours(10),
+        )
 
 
 TRANSITION_INPUTS = {
@@ -1615,6 +1981,10 @@ def test_tz_transitions(case):
     assert result["time"].timezone == "UTC"
     assert result["offset_before"].chronon.name == "second"
     assert result["offset_after"].chronon.name == "second"
+    assert result["offset_before"].chronon.timezone == "UTC"
+    assert result["offset_after"].chronon.timezone == "UTC"
+    assert result["offset_before"].timezone == "UTC"
+    assert result["offset_after"].timezone == "UTC"
 
 
 def test_timezone_helpers_accept_python_temporal_values():
@@ -1822,7 +2192,7 @@ def test_pandas_mixed_min_max_and_arg_reductions():
     series = m.to_pandas_series()
 
     assert series.min().format() == "2024 Jan"
-    assert series.max().format() == "2025 Jan"
+    assert series.max().format() == "2025"
     assert series.idxmin() == 0
     assert series.idxmax() == 3
     assert series.array.argmin() == 0
@@ -1895,8 +2265,8 @@ def test_pandas_cyclical_sort_and_between():
         "Jun",
         "Dec",
     ]
-    assert series.min().format() == "Mar"
-    assert series.max().format() == "Jan"
+    assert series.min().format() == "Jan"
+    assert series.max().format() == "Dec"
     assert series.between(
         mt.month_of_year(["2024-01-15"]).scalar(0),
         mt.month_of_year(["2024-03-15"]).scalar(0),
@@ -2309,10 +2679,10 @@ def test_week_duration_is_seven_days():
     assert mt.weeks(1).astype("day").values.tolist() == [7]
 
 
-def test_yearweek_to_date_uses_monday_start():
+def test_discrete_yearweek_to_date_is_indeterminate():
     weeks = mt.yearweek(["2024-W01", "2024-W03"])
-    assert mt.date(weeks).format() == ["2024-01-01", "2024-01-15"]
-    assert mt.date(weeks).values.tolist() == [19723, 19737]
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.date(weeks)
 
 
 def test_continuous_calendar_shifts_and_unsupported_cross_category_shifts():

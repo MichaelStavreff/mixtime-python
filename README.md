@@ -8,13 +8,14 @@ timezone handling are Python.
 > **Status:** niche MVP. The package now provides Gregorian and ISO-week time
 > vectors, parsing and formatting, cyclical components, durations, rounding,
 > calendar-aware sequences, arithmetic, DST-aware calendar shifts,
-> timezone-aware `datetime`,
-> timezone name/offset helpers and transitions, type and completeness
-> predicates, component extraction/composition, chronon bounds, circular sums,
-> scalar values, and an optional pandas `"mixtime"` extension dtype for
-> Series/DataFrame columns, including Arrow/Parquet round-trips. Non-Gregorian
-> calendars, astronomical calendars, and the full R format-token language
-> remain out of scope. See [Scope](#scope) and [`DECISION.md`](DECISION.md).
+> timezone-aware `datetime` and all other chronons, timezone name/offset helpers
+> and transitions, type and completeness predicates, timezone-aware component
+> extraction/composition with DST ambiguity/offset resolution, chronon bounds,
+> circular sums, scalar values, and an optional pandas `"mixtime"` extension
+> dtype for Series/DataFrame columns, including Arrow/Parquet round-trips.
+> Non-Gregorian calendars, astronomical calendars, and the full R format-token
+> language remain out of scope. See [Scope](#scope) and
+> [`DECISION.md`](DECISION.md).
 
 ## Credits
 
@@ -51,8 +52,9 @@ There are two layers:
   `month_to_day`, ...), still available as NumPy-in/NumPy-out functions.
 
 The high-level API is deliberately Pythonic. Observable Gregorian chronon
-semantics are kept compatible with mixtime 0.4.0; intentional divergences are
-listed in [`python/README.md`](python/README.md#divergences-from-r).
+semantics are kept compatible with mixtime 0.5.2 for the implemented surface;
+intentional divergences and 0.5.x features deferred to later phases are listed
+in [`python/README.md`](python/README.md#divergences-from-r).
 
 ## Quick start
 
@@ -112,20 +114,29 @@ print(dates.format())   # ['2024-01-15', '2024-02-29']
 Constructors accept strings, `datetime.date`, `datetime.datetime`,
 `numpy.datetime64`, existing time vectors, and one-dimensional pandas
 `Series`/`Index` objects. Numeric
-input is interpreted as chronon counts since the Unix epoch. Integer counts,
+input is interpreted as chronon counts since the Unix epoch, except Gregorian
+`year()` where numeric input is a calendar year (`year(2024)` is year 2024,
+stored as 54 years since 1970, matching R). Integer counts,
 strings, and temporal objects default to discrete chronons; floating-point
 counts default to continuous chronons. Pass `discrete=` explicitly to override
 that inference.
+
+Values are stored as chronon counts in `.values`. Cyclical time stores absolute
+chronon counts there; use `.as_numeric()` for R's `as.numeric()` view, which is
+the position within the cycle offset by the label start (`month_of_year` is
+1-based, `time_of_day` is 0-based).
 
 ### Cyclical components
 
 ```python
 when = mt.date(["2024-01-15", "2024-02-29", "2024-12-31"])
 
-print(mt.month_of_year(when).format())  # ['Jan', 'Feb', 'Dec']
-print(mt.day_of_week(when).format())    # ['Mon', 'Thu', 'Tue']
-print(mt.day_of_year(when).format())    # ['D15', 'D60', 'D366']
-print(mt.week_of_year(when).format())   # ['W03', 'W09', 'W01']
+print(mt.month_of_year(when).format())     # ['Jan', 'Feb', 'Dec']
+print(mt.month_of_year(when).values)       # [648, 649, 659] (absolute chronons)
+print(mt.month_of_year(when).as_numeric()) # [1, 2, 12]
+print(mt.day_of_week(when).format())       # ['Mon', 'Thu', 'Tue']
+print(mt.day_of_year(when).format())       # ['D15', 'D60', 'D366']
+print(mt.week_of_year(when).format())      # ['W03', 'W09', 'W01']
 ```
 
 ### Durations, arithmetic, rounding, and sequences
@@ -219,7 +230,7 @@ mixed = mt.mixtime(
 )
 print(mixed.sort().format())   # ['2024 Jan', '2024 Feb', '2024', '2025']
 print(mixed.min().format())    # 2024 Jan
-print(mixed.max().format())    # 2025 Jan
+print(mixed.max().format())    # 2025
 
 months = mt.month_of_year(["2024-12-15", "2025-01-15", "2024-06-15"])
 print(months.sort().format())  # ['Jan', 'Jun', 'Dec']
@@ -233,8 +244,10 @@ parts order by position within the cycle. `Mixtime` comparisons broadcast a
 length-one operand and raise on other length mismatches. Missing values
 compare equal in `==` masks; ordering comparisons involving a missing value
 are `False`, where R would return `NA`. `TimeVector.min()`/`max()` and
-`Mixtime.min()`/`max()` return a `TimeScalar`, skip missing values by default,
-and accept `skipna=False` for R's `na.rm = FALSE` behaviour.
+`Mixtime.min()`/`max()` follow R's proxy ordering and return the actual selected
+element as a `TimeScalar` (preserving its chronon, kind, and discreteness),
+skip missing values by default, and accept `skipna=False` for R's
+`na.rm = FALSE` behaviour.
 
 ### pandas columns
 
@@ -312,14 +325,28 @@ print(changes["time"].format())
 `tz_name()` returns `None` for naive time; `tz_abbreviation()` returns an empty
 string there, matching R. `tz_offset()` returns a `Duration` in each element's
 own chronon: seconds for `datetime`, days for `date`, months for `yearmonth`,
-and so on. Default `datetime` formatting appends the zone abbreviation for
-non-UTC named zones, matching R.
+and so on. Zoned chronon conversions and arithmetic follow R's local/UTC
+context rules: conversions between zoned chronons go through absolute UTC
+time, timezone-aware strings resolve local wall-clock times (skipped local
+times warn and become `NA`, ambiguous local times choose the earliest
+occurrence), and default formatting appends the zone abbreviation for all
+non-UTC named chronons, matching R. Pass `tz=""` to request an explicitly naive
+target/context, analogous to R's `tz = NA`.
 
 ### Components
 
 `time_components()` extracts linear and cyclical parts, and `time_compose()`
 builds time points back from them. `cyc()` values are 1-indexed positions within
-the cycle.
+the cycle, matching R's formula convention. Component columns keep absolute
+chronon counts in `.values` and expose R's cycle positions through
+`.as_numeric()`. Components inherit the source chronon's timezone, so
+timezone-aware components format with their abbreviations and compose on the
+local wall-clock timeline. `time_compose()` without a `lin()` anchor only
+combines components with fixed-length links; variable-length links such as
+day-of-month need a linear anchor. Timezone-aware composition accepts
+`on_ambiguous="earliest"|"latest"|"reject"|"error"` and `offset=` (a
+fixed-length duration such as `mt.tz_offset(x)` or timezone abbreviations) to
+resolve repeated or skipped local times.
 
 ```python
 when = mt.datetime("2024-03-15 12:34:56")
@@ -410,15 +437,20 @@ Ported:
   calendar-aware date/datetime sequences, continuous shifts within a category,
   common-chronon differences, lagged `diff()` differences, elementwise mixed
   time-point differences, raw numeric chronon arithmetic, duration ratios, R's
-  half-open interval comparisons, single-chronon deduplication, and
-  mixed-granularity `Mixtime` sort/argsort/min/max
-- UTC and IANA timezone-aware `datetime`, plus `tz_name`, `tz_abbreviation`,
-  `tz_offset`, and `tz_transitions`
+  half-open interval comparisons, discrete non-nesting conversion rejection,
+  cyclical `as_numeric()` positions, single-chronon deduplication, and
+  mixed-granularity `Mixtime` sort/argsort/min/max using R's order proxy
+- UTC and IANA timezone-aware dates/datetimes and all civil chronons, R 0.5.2
+  bucket storage and local/UTC conversions, timezone-aware formatting and
+  context-aware shifts/rounding, zoned components, and `tz_name`,
+  `tz_abbreviation`, `tz_offset`, and `tz_transitions`
 - type predicates and granule determinacy/completeness predicates
 - Gregorian component extraction and composition (`time_components`,
-  `time_compose`, `lin`, `cyc`)
-- chronon bounds (`chronon_glb`, `chronon_lub`, `chronon_common`) and circular
-  sums (`circsum`)
+  `time_compose`, `lin`, `cyc`), including R 0.5.2's fixed-cardinality rule for
+  composition without `lin()` and `time_compose(on_ambiguous=, offset=)` DST
+  ambiguity/offset resolution
+- chronon bounds (`chronon_glb`, `chronon_lub`, and deprecated warning alias
+  `chronon_common`) and circular sums (`circsum`)
 - optional pandas `Series`/`Index` input, `PeriodIndex`/`DatetimeIndex` output,
   and `"mixtime"` ExtensionArray columns for Series/DataFrame, including
   chronological sorting, filtering, `between`, `min`/`max`, `nlargest`/
@@ -426,7 +458,20 @@ Ported:
   and Arrow/Parquet round-trips
 - the low-level Rust chronon splits
 
-Not yet ported:
+Not yet ported in the 0.5.x phase:
+
+- underspecified cyclical time (`mt_cyclical_free`): bare numeric cyclical
+  constructors, free arithmetic/wrapping, comparison/sorting, and
+  `time_is_cyclical_free()`
+- `chronon_traverse()`, public `chronon_cardinality_is_fixed()`, and the unit
+  naming/scheme API (`unit_labels`, `unit_scheme`, `vocab`)
+- the `dur()` duration format/parse token
+- `time_compose(on_invalid=)`/global `mixtime.on_invalid` and
+  `mixtime.on_ambiguous` options, `sort(align_discrete=)`, and remaining 0.5.x
+  coercion/numeric-conversion and calendar-mismatch edge cases
+- `zoo::yearmon()` / `yearqtr()` / tsibble coercion helpers
+
+Broader deferred surface:
 
 - Symmetry454, civil/lunar/solar/astronomical calendars
 - the full R format-token language and all labelled parsing variants
@@ -461,7 +506,7 @@ Or, with `just`:
 just test
 ```
 
-Fixtures under `fixtures/` were generated by running R mixtime 0.4.0. The time
+Fixtures under `fixtures/` were generated by running R mixtime 0.5.2. The time
 model fixtures are generated by
 `fixtures/generate_time_model_fixtures.R`; the kernel fixtures by
 `fixtures/generate_fixtures.R`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the

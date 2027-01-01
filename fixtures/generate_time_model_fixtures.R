@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
 # Generate the time-model fixtures from the upstream R implementation.
 #
-# Run with the R library containing mixtime 0.4.0, e.g.:
-#   R_LIBS=/tmp/opencode/Rlib Rscript fixtures/generate_time_model_fixtures.R
+# Run with the R library containing mixtime 0.5.2, e.g.:
+#   R_LIBS=/tmp/opencode/Rlib-mixtime052 Rscript fixtures/generate_time_model_fixtures.R
 #
 # The expected values in fixtures/time_model.json are produced by mixtime
 # itself. Do not hand-edit that file.
@@ -38,7 +38,8 @@ out <- list(
   granules = list(),
   metadata = list(),
   timezones = list(),
-  transitions = list()
+  transitions = list(),
+  timezone_formats = list()
 )
 
 chronon_info <- function(x) {
@@ -70,7 +71,8 @@ calendar_name <- function(x) {
   if (is.null(cal)) {
     return(NULL)
   }
-  if (inherits(cal, "cal_gregorian")) "gregorian" else class(cal)[1L]
+  cal_name <- sub("^cal_", "", sub("^mixtime::", "", class(cal)[1L]))
+  if (identical(cal_name, "gregorian")) "gregorian" else cal_name
 }
 
 add_case <- function(section, name, x, kind, discrete = NULL) {
@@ -241,7 +243,7 @@ add_metadata <- function(name, x) {
     name = name,
     chronon = as.character(format(time_chronon(x))),
     cycle = as.character(format(time_cycle(x))),
-    calendar = sub("^cal_", "", class(time_calendar(x))[1L])
+    calendar = calendar_name(x)
   )
 }
 
@@ -270,6 +272,14 @@ add_transitions <- function(name, start, end) {
   )
 }
 
+add_format_case <- function(name, x, format) {
+  out$timezone_formats[[length(out$timezone_formats) + 1L]] <<- list(
+    name = name,
+    format = format,
+    formatted = as.character(format(x, format = format))
+  )
+}
+
 # -- constructors ----------------------------------------------------------
 add_case("constructors", "year_strings", year(c("2024", "2025")), "linear")
 add_case("constructors", "yearquarter_strings",
@@ -284,6 +294,7 @@ add_case("constructors", "datetime_strings",
          datetime(c("2024-01-15 12:34:56", "2024-01-15 00:00:00")), "linear")
 add_case("constructors", "yearmonth_numeric_double", yearmonth(648), "linear")
 add_case("constructors", "yearmonth_numeric_integer", yearmonth(648L), "linear")
+add_case("constructors", "year_numeric", year(2024), "linear")
 
 # Continuous constructors use Date/POSIXct inputs because R's character
 # parsers for coarser chronons intentionally reject full timestamps.
@@ -302,6 +313,36 @@ add_case("constructors", "date_continuous",
 add_case("constructors", "datetime_continuous",
          datetime(as.POSIXct("2024-01-15 12:00:00.250", tz = "UTC"),
                   discrete = FALSE), "linear", discrete = FALSE)
+
+# -- timezone-aware constructors -------------------------------------------
+add_case("constructors", "date_zoned_strings",
+         date(c("2024-01-15", "2024-03-10"), tz = "America/New_York"),
+         "linear")
+add_case("constructors", "yearmonth_zoned_strings",
+         yearmonth(c("2024-01", "2024-03"), tz = "America/New_York"),
+         "linear")
+add_case("constructors", "year_zoned_strings",
+         year(c("2024", "2025"), tz = "America/New_York"), "linear")
+add_case("constructors", "datetime_zoned_strings",
+         datetime(c("2024-03-10 01:30:00", "2024-03-10 03:30:00"),
+                  tz = "America/New_York"),
+         "linear")
+add_case("constructors", "datetime_zoned_gap",
+         suppressWarnings(datetime("2024-03-10 02:30:00",
+                                   tz = "America/New_York")),
+         "linear")
+add_case("constructors", "datetime_zoned_ambiguous",
+         datetime("2024-11-03 01:30:00", tz = "America/New_York"),
+         "linear")
+add_case("constructors", "date_zoned_continuous",
+         date(as.POSIXct("2024-01-15 12:00:00",
+                         tz = "America/New_York"),
+              discrete = FALSE),
+         "linear", discrete = FALSE)
+add_case("constructors", "datetime_zoned_from_posixct",
+         datetime(as.POSIXct("2024-03-10 01:30:00",
+                             tz = "America/New_York")),
+         "linear")
 
 # -- parsing ---------------------------------------------------------------
 add_case("parsing", "yearmonth_2024_jan",
@@ -447,8 +488,6 @@ add_case("operations", "time_plus_number", date(c("2024-01-01", "2024-01-02")) +
 add_case("operations", "number_plus_time", 1 + date(c("2024-01-01", "2024-01-02")),
          "linear")
 add_case("operations", "time_minus_number", date(c("2024-01-01", "2024-01-02")) - 1,
-         "linear")
-add_case("operations", "number_minus_time", 1 - date(c("2024-01-01", "2024-01-02")),
          "linear")
 
 u <- yearmonth(c("2024-01", "2024-02", "2024-01", "2024-03", "2024-02"))
@@ -597,6 +636,50 @@ add_case("operations", "seq_calendar_datetime_months_clamp",
                                       tz = "America/New_York"),
                              by = "month")), "linear")
 
+# -- timezone-aware operations ---------------------------------------------
+ny <- "America/New_York"
+h_base <- mixtime(datetime("2024-03-09 08:00:00", tz = ny),
+                  chronon = cal_gregorian$hour(1L, tz = ny),
+                  discrete = TRUE)
+add_case("operations", "time_shift_zoned_hour_days",
+         time_shift(h_base, days(1L)), "linear")
+add_case("operations", "time_shift_zoned_hour_hours",
+         time_shift(h_base, hours(24L)), "linear")
+add_case("operations", "time_shift_zoned_hour_months",
+         time_shift(h_base, months(1L)), "linear")
+h_day <- mixtime(datetime("2024-03-09 08:00:00", tz = ny),
+                 chronon = cal_gregorian$hour(1L, tz = ny),
+                 discrete = TRUE)
+add_case("operations", "time_round_zoned_hour_day",
+         time_round(datetime("2024-03-10 08:00:00", tz = ny),
+                    cal_gregorian$day(1L)), "linear")
+add_case("operations", "time_floor_zoned_hour_day",
+         time_floor(mixtime(datetime("2024-03-10 08:00:00", tz = ny),
+                            chronon = cal_gregorian$hour(1L, tz = ny),
+                            discrete = TRUE), "day"),
+         "linear")
+add_case("operations", "time_ceiling_zoned_hour_day",
+         time_ceiling(mixtime(datetime("2024-03-10 08:00:00", tz = ny),
+                              chronon = cal_gregorian$hour(1L, tz = ny),
+                              discrete = TRUE), "day"),
+         "linear")
+
+h_ny <- cal_gregorian$hour(1L, tz = ny)
+seq_s <- mixtime(datetime("2024-03-09 08:00:00", tz = ny),
+                 chronon = h_ny, discrete = TRUE)
+seq_e <- mixtime(datetime("2024-03-11 08:00:00", tz = ny),
+                 chronon = h_ny, discrete = TRUE)
+add_case("operations", "seq_calendar_zoned_hour_days",
+         seq(seq_s, seq_e, by = "day"), "linear")
+add_case("operations", "seq_zoned_hour_hours",
+         seq(seq_s, seq_e, by = hours(24L)), "linear")
+seq_ms <- mixtime(datetime("2024-01-31 08:00:00", tz = ny),
+                  chronon = h_ny, discrete = TRUE)
+seq_me <- mixtime(datetime("2024-05-31 08:00:00", tz = ny),
+                  chronon = h_ny, discrete = TRUE)
+add_case("operations", "seq_calendar_zoned_hour_months",
+         suppressWarnings(seq(seq_ms, seq_me, by = "month")), "linear")
+
 # -- comparisons -----------------------------------------------------------
 add_comparison("month_vs_day_start",
                yearmonth("2024-01") == date("2024-01-01"))
@@ -695,8 +778,8 @@ add_mixed_arithmetic(
 )
 add_mixed_arithmetic(
   "cyclical_shifted",
-  month_of_year(c(1L, 3L)),
-  month_of_year(c(2L, 1L))
+  month_of_year(as.Date(c("2024-01-15", "2024-03-15"))),
+  month_of_year(as.Date(c("2024-02-15", "2024-01-15")))
 )
 
 # -- mixed granularity -----------------------------------------------------
@@ -835,16 +918,56 @@ tc <- time_components(
 add_components("continuous", yearmonth(as.Date("2024-01-15"), discrete = FALSE),
                list(yr = tc$yr, mth = tc$mth, dom = tc$dom))
 
+zdt <- datetime(c("2024-03-10 01:30:00", "2024-03-10 03:30:00"),
+                tz = "America/New_York")
+tc <- time_components(
+  zdt,
+  yr = lin(year),
+  mth = cyc(month, year),
+  dom = cyc(day, month),
+  hod = cyc(hour, day),
+  md = cyc(minute, hour),
+  sec = cyc(second, minute)
+)
+add_components("zoned_datetime", zdt,
+               list(yr = tc$yr, mth = tc$mth, dom = tc$dom,
+                    hod = tc$hod, md = tc$md, sec = tc$sec))
+
+zdt_cont <- datetime(
+  as.POSIXct(c("2024-03-10 01:30:00", "2024-03-10 03:30:00"),
+             tz = "America/New_York"),
+  discrete = FALSE
+)
+tc <- time_components(
+  zdt_cont,
+  yr = lin(year),
+  mth = cyc(month, year),
+  dom = cyc(day, month),
+  hod = cyc(hour, day),
+  md = cyc(minute, hour)
+)
+add_components("zoned_datetime_continuous", zdt_cont,
+               list(yr = tc$yr, mth = tc$mth, dom = tc$dom,
+                    hod = tc$hod, md = tc$md))
+
+zdate <- date("2024-01-15", tz = "America/New_York")
+tc <- time_components(
+  zdate,
+  yr = lin(year),
+  mth = cyc(month, year),
+  dom = cyc(day, month),
+  dow = cyc(day, cal_isoweek$week)
+)
+add_components("zoned_date", zdate,
+               list(yr = tc$yr, mth = tc$mth, dom = tc$dom,
+                    dow = tc$dow))
+
 add_compose(
   "year_month_day",
   time_compose(lin(year) ~ 1980, cyc(month, year) ~ 3, cyc(day, month) ~ 15)
 )
 add_compose("year", time_compose(lin(year) ~ 1980))
 add_compose("month", time_compose(cyc(month, year) ~ 3))
-add_compose(
-  "day_month",
-  time_compose(cyc(day, month) ~ 15, cyc(month, year) ~ 3)
-)
 add_compose(
   "multi_unit",
   time_compose(lin(month(3L)) ~ 3, cyc(month(1L), month(3L)) ~ 3)
@@ -856,6 +979,88 @@ parts <- time_components(
   dom = cyc(day, month)
 )
 add_compose("tagged", time_compose(parts$yr, parts$mth, parts$dom))
+
+# Timezone-aware composition: repeated local times (daylight saving ends)
+amb <- datetime(c("2026-04-05 01:30:00", "2026-04-05 03:30:00"),
+                tz = "Australia/Melbourne")
+amb <- c(amb[1] + hours(1L), amb[2] - hours(1L))
+amb_parts <- time_components(
+  amb,
+  d = lin(day),
+  h = cyc(hour, day),
+  m = cyc(minute, hour)
+)
+add_compose(
+  "zoned_ambiguous_earliest",
+  suppressWarnings(time_compose(amb_parts$d, amb_parts$h, amb_parts$m))
+)
+add_compose(
+  "zoned_ambiguous_latest",
+  time_compose(amb_parts$d, amb_parts$h, amb_parts$m,
+               on_ambiguous = "latest")
+)
+add_compose(
+  "zoned_ambiguous_offset",
+  time_compose(amb_parts$d, amb_parts$h, amb_parts$m,
+               offset = tz_offset(amb))
+)
+add_compose(
+  "zoned_ambiguous_abbrev",
+  time_compose(amb_parts$d, amb_parts$h, amb_parts$m,
+               offset = c("AEDT", "AEST"))
+)
+add_compose(
+  "zoned_ambiguous_reject",
+  suppressWarnings(time_compose(amb_parts$d, amb_parts$h, amb_parts$m,
+                                on_ambiguous = "reject"))
+)
+amb_parts_h <- time_components(
+  amb,
+  h = lin(hour),
+  m = cyc(minute, hour)
+)
+add_compose(
+  "zoned_ambiguous_root_absolute",
+  time_compose(amb_parts_h$h, amb_parts_h$m)
+)
+add_compose(
+  "zoned_free_minute_day",
+  time_compose(amb_parts$h, amb_parts$m)
+)
+
+# Skipped local times (daylight saving starts)
+mel <- "Australia/Melbourne"
+mel_day <- time_components(
+  date("2025-10-05", tz = mel),
+  d = lin(day)
+)$d
+hu <- cal_gregorian$hour(1L, tz = mel)
+du <- cal_gregorian$day(1L, tz = mel)
+mu <- cal_gregorian$minute(1L, tz = mel)
+gap_compose <- function(...) {
+  time_compose(
+    mel_day,
+    cyc(hu, du) ~ 3,
+    cyc(mu, hu) ~ 31,
+    ...
+  )
+}
+add_compose("zoned_gap_clamp", gap_compose())
+add_compose("zoned_gap_offset_aest", gap_compose(offset = "AEST"))
+add_compose("zoned_gap_offset_aedt", gap_compose(offset = "AEDT"))
+add_compose("zoned_gap_offset_hours10", gap_compose(offset = hours(10L)))
+
+# Custom timezone-aware format token strings
+add_format_case(
+  "zoned_datetime_custom",
+  zdt,
+  "{lin(year)}-{cyc(month,year,label=TRUE,abbreviate=TRUE)}-{cyc(day,month)} {cyc(hour,day)}:{cyc(minute,hour)}:{cyc(second,minute)} {tz(.time)}"
+)
+add_format_case(
+  "zoned_date_custom",
+  zdate,
+  "{lin(year)}-{cyc(month,year,label=TRUE,abbreviate=TRUE)}-{cyc(day,month)} {tz(.time)}"
+)
 
 # -- utility and chronon-bound cases -------------------------------------
 add_circsum("basic", c(1, 2, 3, 4), 2, 2)
@@ -955,6 +1160,18 @@ add_timezone(
 add_timezone(
   "ny_hour",
   linear_time(1L, cal_gregorian$hour(1L, tz = "America/New_York"))
+)
+add_timezone(
+  "kolkata_hour",
+  linear_time(473695, cal_gregorian$hour(1L, tz = "Asia/Kolkata"))
+)
+add_timezone(
+  "st_johns_hour",
+  linear_time(473703, cal_gregorian$hour(1L, tz = "America/St_Johns"))
+)
+add_timezone(
+  "kathmandu_minute",
+  linear_time(28421655, cal_gregorian$minute(1L, tz = "Asia/Kathmandu"))
 )
 add_timezone(
   "mixed",

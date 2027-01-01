@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+import warnings
 from calendar import monthrange
 from typing import Any, Iterable, Iterator
 from zoneinfo import ZoneInfo
@@ -11,17 +12,32 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from .parse import (
-    date_to_days,
-    datetime_to_seconds,
     parse_date,
-    parse_datetime,
     parse_month,
     parse_quarter,
     parse_time,
     parse_week,
     parse_year,
 )
-from .units import Calendar, Unit, cal_gregorian
+from .units import Calendar, Unit, _nests_in, cal_gregorian
+from .tzconvert import (
+    abbreviation_at,
+    convert_graph,
+    convert_values,
+    floor_ulp,
+    from_local,
+    from_utc,
+    granules_identical,
+    has_offset,
+    inherit_props,
+    is_local_unit,
+    local_candidates,
+    local_values as _tz_local_values,
+    offset_at,
+    round_ulp,
+    to_local,
+    to_utc,
+)
 
 _EPOCH_DATE = _dt.date(1970, 1, 1)
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -63,7 +79,8 @@ class TimeVector:
         self.chronon = _normalize_unit(chronon, self.calendar)
         self.cycle = _normalize_unit(cycle, self.calendar) if cycle is not None else None
         self.discrete = bool(discrete)
-        self.timezone = timezone or self.chronon.timezone
+        resolved_tz = timezone if timezone is not None else self.chronon.timezone
+        self.timezone = None if resolved_tz in (None, "") else resolved_tz
         self.values = _coerce_values(values, self.discrete)
 
     # -- sequence protocol -------------------------------------------------
@@ -265,7 +282,32 @@ class TimeVector:
             self.cycle,
             self.calendar,
             self.timezone,
+            continuous=not self.discrete,
         )
+
+    def as_numeric(self) -> np.ndarray:
+        """Return values as R's ``as.numeric()`` sees them.
+
+        Linear time and durations return their raw chronon counts. Cyclical
+        time returns each value's position within its cycle, offset by the
+        label scheme's starting value (for example ``1`` for month-of-year and
+        day-of-week, ``0`` for hour/minute/second); missing values stay
+        ``NaN``. The raw underlying buffer remains available as ``values``.
+        """
+        values = np.asarray(self.values, dtype=np.float64)
+        if self.kind != "cyclical":
+            return values.copy()
+        if self.cycle is None:
+            raise ValueError("cyclical time is missing its cycle")
+        positions = _cyclical_positions(
+            values,
+            self.chronon,
+            self.cycle,
+            self.calendar,
+            self.timezone,
+            continuous=not self.discrete,
+        )
+        return positions + _cyclical_label_start(self.chronon, self.cycle)
 
     def argsort(
         self,
@@ -310,24 +352,26 @@ class TimeVector:
         missing = np.isnan(values)
         if missing.all() or (not skipna and missing.any()):
             return TimeScalar.from_vector(self, np.nan)
-        extreme = np.nanmin(values) if which == "min" else np.nanmax(values)
-        return TimeScalar.from_vector(self, float(extreme))
+        proxy = self.order_values()
+        order = _argsort_proxy(proxy, decreasing=False, na_position="drop")
+        index = order[0] if which == "min" else order[-1]
+        return TimeScalar.from_vector(self, values[index])
 
     def min(self, *, skipna: bool = True) -> Any:
         """Return the earliest value as a :class:`~mixtime.scalar.TimeScalar`.
 
-        Missing values are skipped unless ``skipna=False``. For cyclical time
-        this uses the absolute chronon value, matching ``Mixtime.min()``;
-        use :meth:`sort` for cycle-position ordering.
+        Missing values are skipped unless ``skipna=False``. Cyclical time
+        orders by position within its cycle, matching R's ``order()`` and
+        ``Summary`` methods, and returns the actual stored element.
         """
         return self._extreme("min", skipna=skipna)
 
     def max(self, *, skipna: bool = True) -> Any:
         """Return the latest value as a :class:`~mixtime.scalar.TimeScalar`.
 
-        Missing values are skipped unless ``skipna=False``. For cyclical time
-        this uses the absolute chronon value, matching ``Mixtime.max()``;
-        use :meth:`sort` for cycle-position ordering.
+        Missing values are skipped unless ``skipna=False``. Cyclical time
+        orders by position within its cycle, matching R's ``order()`` and
+        ``Summary`` methods, and returns the actual stored element.
         """
         return self._extreme("max", skipna=skipna)
 
@@ -385,24 +429,42 @@ class TimeVector:
         """
         unit = _normalize_unit(chronon, self.calendar)
         target_discrete = self.discrete if discrete is None else discrete
-        convert_discrete = target_discrete and self.kind != "duration"
-        values = self.calendar.convert(
+        if self.kind == "duration":
+            values = self.calendar.convert(
+                self.values,
+                self.chronon,
+                unit,
+                discrete=False,
+                duration=True,
+                anchored=False,
+            )
+            if target_discrete:
+                values = _coerce_values(np.trunc(values), True)
+            return type(self)(
+                values,
+                unit,
+                discrete=target_discrete,
+                calendar=self.calendar,
+                cycle=self.cycle,
+                timezone=self.timezone,
+            )
+        _check_discrete_conversion(self.chronon, unit, self.discrete)
+        target_unit = inherit_props(unit, self.chronon)
+        values = convert_values(
             self.values,
             self.chronon,
-            unit,
-            discrete=convert_discrete,
-            duration=self.kind == "duration",
-            anchored=self.kind != "duration",
+            target_unit,
+            self.calendar,
+            discrete=bool(target_discrete),
         )
-        if self.kind == "duration" and target_discrete:
-            values = _coerce_values(np.trunc(values), True)
+        out_tz = None if target_unit.timezone in (None, "") else target_unit.timezone
         return type(self)(
             values,
-            unit,
+            target_unit,
             discrete=target_discrete,
             calendar=self.calendar,
             cycle=self.cycle,
-            timezone=self.timezone,
+            timezone=out_tz,
         )
 
     # -- arithmetic --------------------------------------------------------
@@ -437,8 +499,8 @@ class TimeVector:
             shifted = self._calendar_shift_values(other, 1)
             if shifted is not None:
                 return self._new(_coerce_values(shifted, self.discrete))
-            values = self._duration_values_in_chronon(other)
-            return self._new(_coerce_values(self.values + values, self.discrete))
+            values = self._shift_with_duration(other, 1)
+            return self._new(values)
         if isinstance(self, Duration) and isinstance(other, TimeVector):
             return other + self
         if isinstance(self, Duration) and np.isscalar(other):
@@ -493,25 +555,32 @@ class TimeVector:
             shifted = self._calendar_shift_values(other, -1)
             if shifted is not None:
                 return self._new(_coerce_values(shifted, self.discrete))
-            values = self._duration_values_in_chronon(other)
-            return self._new(_coerce_values(self.values - values, self.discrete))
+            values = self._shift_with_duration(other, -1)
+            return self._new(values)
         if isinstance(self, TimeVector) and isinstance(other, TimeVector) and not isinstance(self, Duration):
             if self.calendar is not other.calendar:
                 raise ValueError("Cannot subtract time vectors from different calendars")
-            if (
-                self.chronon.name != other.chronon.name
-                or float(self.chronon.n) != float(other.chronon.n)
+            if not granules_identical(
+                self.chronon, other.chronon
             ) and (self.discrete or other.discrete):
                 raise ValueError(
                     "The difference between time points of different chronons is "
                     "indeterminate when either is discrete"
                 )
             unit = _common_unit(self.chronon, other.chronon, duration=False)
-            left = self.calendar.convert(
-                self.values, self.chronon, unit, discrete=False
+            left = _convert_time_values(
+                self.values,
+                self.chronon,
+                unit,
+                self.calendar,
+                discrete=False,
             )
-            right = self.calendar.convert(
-                other.values, other.chronon, unit, discrete=False
+            right = _convert_time_values(
+                other.values,
+                other.chronon,
+                unit,
+                other.calendar,
+                discrete=False,
             )
             # A difference between time points is a continuous duration, even
             # when both time points are discrete (matching R's double result).
@@ -537,6 +606,12 @@ class TimeVector:
         return NotImplemented
 
     def __rsub__(self, other: Any) -> "TimeVector":
+        if not isinstance(self, Duration):
+            raise TypeError(
+                "Can't subtract a time point from a number or duration, "
+                "or negate it; subtract a duration from the time point "
+                "instead, or take the difference of two time points"
+            )
         if np.isscalar(other):
             discrete = self.discrete and isinstance(other, (int, np.integer))
             return self._new(
@@ -544,6 +619,197 @@ class TimeVector:
                 discrete=discrete,
             )
         return NotImplemented
+
+    def _shift_with_duration(self, other: "Duration", sign: int) -> np.ndarray:
+        """Context-aware duration shift following R's ``chronon_shift()``."""
+        # Validate the duration for this chronon/discreteness before shifting.
+        if self.discrete:
+            if not _nests_in(self.chronon, other.chronon):
+                calendar_like = {"year", "quarter", "month"}
+                cross = (
+                    (self.chronon.name in calendar_like)
+                    != (other.chronon.name in calendar_like)
+                )
+                if cross and _fixed_seconds_for_unit(
+                    self.chronon
+                ) is None and _fixed_seconds_for_unit(other.chronon) is None:
+                    raise ValueError(
+                        f"Cannot shift {self.chronon!r} time points by "
+                        f"{other.chronon!r}; the result is temporally "
+                        "indeterminate"
+                    )
+                if cross:
+                    raise ValueError(
+                        f"Cannot shift {self.chronon!r} time points by "
+                        f"{other.chronon!r}; the result is temporally "
+                        "indeterminate"
+                    )
+                converted_duration = self.calendar.convert(
+                    other.values,
+                    other.chronon,
+                    self.chronon,
+                    discrete=False,
+                    duration=True,
+                    anchored=True,
+                )
+                _check_discrete_shift(
+                    self.chronon, other.chronon, converted_duration
+                )
+        else:
+            _check_duration_shift(self.chronon, other.chronon, self.discrete)
+
+        duration_unit = Unit(
+            other.chronon.name,
+            1,
+            other.chronon.calendar or self.calendar,
+            None,
+        )
+        amounts = (
+            np.asarray(other.values, dtype=float).reshape(-1)
+            * float(other.chronon.n)
+            * float(sign)
+        )
+        self_count = len(self)
+        if self_count == 0 or amounts.size == 0:
+            if self_count != 0 and amounts.size != 0:
+                raise ValueError(
+                    "duration length must be 1 or match the time vector length"
+                )
+            count = 0
+        elif self_count == 1:
+            count = amounts.size
+        elif amounts.size == 1:
+            count = self_count
+        elif amounts.size == self_count:
+            count = self_count
+        else:
+            raise ValueError(
+                "duration length must be 1 or match the time vector length"
+            )
+        if amounts.size == 1 and count > 1:
+            amounts = np.full(count, float(amounts[0]), dtype=float)
+        elif amounts.size == 0:
+            amounts = np.asarray([], dtype=float)
+
+        ctx_unit = Unit(
+            self.chronon.name,
+            self.chronon.n,
+            self.chronon.calendar or self.calendar,
+            self.chronon.timezone,
+        )
+        x = np.asarray(
+            convert_values(
+                self.values,
+                self.chronon,
+                ctx_unit,
+                self.calendar,
+                discrete=False,
+            ),
+            dtype=float,
+        )
+        if count > 0 and x.size == 1 and count > 1:
+            x = np.full(count, float(x[0]), dtype=float)
+        base_unit = ctx_unit
+        base_x = x
+        if float(base_unit.n) != 1.0:
+            base_unit = Unit(
+                ctx_unit.name, 1, ctx_unit.calendar, ctx_unit.timezone
+            )
+            base_x = np.asarray(
+                convert_values(
+                    x, ctx_unit, base_unit, self.calendar, discrete=False
+                ),
+                dtype=float,
+            )
+
+        fixed = _fixed_seconds_for_unit(duration_unit)
+        exact = (
+            has_offset(base_unit.timezone)
+            and fixed is not None
+            and fixed < 86_400.0
+        )
+        if exact:
+            seconds = np.asarray(
+                to_utc(base_unit, base_x, self.calendar), dtype=float
+            ) + amounts * float(fixed)
+            shifted = np.asarray(
+                from_utc(
+                    base_unit, seconds, self.calendar, discrete=False
+                ),
+                dtype=float,
+            )
+        else:
+            local = np.asarray(
+                to_local(base_unit, base_x, self.calendar), dtype=float
+            )
+            unit_ctx = Unit(
+                duration_unit.name,
+                1,
+                duration_unit.calendar,
+                base_unit.timezone,
+            )
+            if _shift_needs_clamping(base_unit, unit_ctx):
+                local = _local_shift_clamped(
+                    local,
+                    base_unit,
+                    unit_ctx,
+                    amounts,
+                    self.calendar,
+                )
+            else:
+                at = np.asarray(
+                    convert_graph(
+                        local,
+                        base_unit,
+                        unit_ctx,
+                        self.calendar,
+                        discrete=False,
+                    ),
+                    dtype=float,
+                )
+                local = np.asarray(
+                    convert_graph(
+                        at + amounts,
+                        unit_ctx,
+                        base_unit,
+                        self.calendar,
+                        discrete=False,
+                    ),
+                    dtype=float,
+                )
+            resolved, _ = from_local(
+                base_unit,
+                local,
+                self.calendar,
+                discrete=self.discrete,
+                on_invalid="clamp",
+            )
+            shifted = np.asarray(resolved, dtype=float)
+
+        if base_unit is not ctx_unit:
+            shifted = np.asarray(
+                convert_values(
+                    shifted,
+                    base_unit,
+                    ctx_unit,
+                    self.calendar,
+                    discrete=False,
+                ),
+                dtype=float,
+            )
+        out = np.asarray(
+            convert_values(
+                shifted,
+                ctx_unit,
+                self.chronon,
+                self.calendar,
+                discrete=False,
+            ),
+            dtype=float,
+        )
+        if self.discrete:
+            out = np.asarray(round_ulp(out), dtype=float)
+        return _coerce_values(out, self.discrete)
 
     def _duration_values_in_chronon(self, other: "Duration") -> np.ndarray:
         _check_duration_shift(self.chronon, other.chronon, self.discrete)
@@ -833,6 +1099,8 @@ class TimeVector:
     def _format_one(self, value: Any) -> str:
         if _is_missing(value):
             return "NA"
+        if isinstance(value, (int, float, np.number)) and not np.isfinite(value):
+            return "Inf" if float(value) > 0 else "-Inf"
         name = self.chronon.name
         if self.kind == "duration":
             return _format_duration_vector(
@@ -844,74 +1112,105 @@ class TimeVector:
 
     def _format_linear(self, value: Any) -> str:
         name = self.chronon.name
-        fractional = (not self.discrete) or (not _is_integral(value))
-        frac = float(value) - np.floor(float(value)) if fractional else 0.0
-        suffix = f" {frac * 100:.1f}%" if fractional else ""
+        suffix = _fraction_suffix(value, self.discrete)
+        tzsuffix = _tz_suffix(value, self)
 
         if name == "year":
-            return _format_year_value(value, continuous=not self.discrete)
+            result = _format_year_value(value, continuous=not self.discrete)
+            return f"{result}{tzsuffix}"
         if name == "quarter":
             year, quarter = _quarter_parts(value)
-            return f"{year} Q{quarter}{suffix}"
+            return f"{year} Q{quarter}{suffix}{tzsuffix}"
         if name == "month":
             year, month = _month_parts(value)
-            return f"{year} {_MONTH_ABBR[month - 1]}{suffix}"
+            return f"{year} {_MONTH_ABBR[month - 1]}{suffix}{tzsuffix}"
         if name == "day":
-            return f"{_date_from_day(value).isoformat()}{suffix}"
-        if name in {"second", "millisecond", "microsecond", "nanosecond"}:
-            local = _datetime_from_seconds(value, self.timezone)
-            result = f"{local.strftime('%Y-%m-%d %H:%M:%S')}{suffix}"
-            if not _timezone_is_utc(self.timezone):
-                abbreviation = local.tzname()
-                if abbreviation:
-                    result = f"{result} {abbreviation}"
-            return result
+            return f"{_date_from_day(value).isoformat()}{suffix}{tzsuffix}"
+        if name in {"hour", "minute", "second", "millisecond",
+                    "microsecond", "nanosecond"}:
+            local = _local_display_value(value, self)
+            seconds = float(
+                convert_graph(
+                    np.asarray([local]),
+                    self.chronon,
+                    self.calendar.second,
+                    self.calendar,
+                    discrete=False,
+                )[0]
+            )
+            dt = _datetime_from_seconds(seconds, "UTC")
+            if name == "hour":
+                base = f"{dt.strftime('%Y-%m-%d')} {dt.hour:02d}h"
+            elif name == "minute":
+                base = f"{dt.strftime('%Y-%m-%d')} {dt.hour:02d}:{dt.minute:02d}"
+            elif name == "second":
+                base = dt.strftime("%Y-%m-%d %H:%M:%S")
+            else:
+                digits = {"millisecond": 3, "microsecond": 6, "nanosecond": 9}[name]
+                sub = dt.microsecond * 1000 if digits == 9 else dt.microsecond
+                if digits == 3:
+                    frac_digits = f"{dt.microsecond // 1000:03d}"
+                elif digits == 6:
+                    frac_digits = f"{dt.microsecond:06d}"
+                else:
+                    frac_digits = f"{dt.microsecond:06d}000"
+                base = (
+                    f"{dt.strftime('%Y-%m-%d %H:%M:%S')}.{frac_digits[:digits]}"
+                )
+            return f"{base}{suffix}{tzsuffix}"
         if name == "week":
-            iso = _date_from_day(float(value) * 7.0).isocalendar()
-            return f"{iso.year} W{iso.week:02d}{suffix}"
-        return str(value)
+            iso = _date_from_day(np.floor(float(value)) * 7.0).isocalendar()
+            return f"{iso.year} W{iso.week:02d}{suffix}{tzsuffix}"
+        return f"{value}{suffix}{tzsuffix}"
 
     def _format_cyclical(self, value: Any) -> str:
         if self.cycle is None:
             return self._format_linear(value)
         chronon = self.chronon.name
         cycle = self.cycle.name
-        mod = _cycle_offset(value, self.chronon, self.cycle, self.calendar, self.timezone)
-        suffix = ""
-        if not self.discrete:
-            fraction = float(mod) - np.floor(float(mod))
-            suffix = f" {fraction * 100:.1f}%"
+        mod = _cycle_offset(
+            value, self.chronon, self.cycle, self.calendar, self.timezone
+        )
+        suffix = _fraction_suffix(value, self.discrete)
+        tzsuffix = _tz_suffix(value, self)
+        floor_mod = int(np.floor(mod))
 
         if chronon == "month" and cycle == "year":
-            return f"{_MONTH_ABBR[int(np.floor(mod)) % 12]}{suffix}"
+            return f"{_MONTH_ABBR[floor_mod % 12]}{suffix}{tzsuffix}"
         if chronon == "quarter" and cycle == "year":
-            return f"Q{int(np.floor(mod)) + 1}{suffix}"
+            return f"Q{floor_mod + 1}{suffix}{tzsuffix}"
         if chronon == "day" and cycle == "year":
-            return f"D{int(np.floor(mod)) + 1:02d}{suffix}"
+            return f"D{floor_mod + 1:02d}{suffix}{tzsuffix}"
         if chronon == "day" and cycle == "month":
-            return f"D{int(np.floor(mod)) + 1:02d}{suffix}"
+            return f"D{floor_mod + 1:02d}{suffix}{tzsuffix}"
         if chronon == "day" and cycle == "week":
-            return f"{_WEEKDAY_ABBR[int(np.floor(mod)) % 7]}{suffix}"
+            return f"{_WEEKDAY_ABBR[floor_mod % 7]}{suffix}{tzsuffix}"
         if chronon == "week" and cycle == "year":
-            return f"W{int(np.floor(mod)) + 1:02d}{suffix}"
+            return f"W{floor_mod + 1:02d}{suffix}{tzsuffix}"
         if chronon == "month" and cycle == "quarter":
-            return f"M{int(np.floor(mod))}{suffix}"
+            return f"M{floor_mod}{suffix}{tzsuffix}"
         if chronon == "hour" and cycle == "day":
-            return f"h{int(np.floor(mod)) % 24:02d}{suffix}"
+            return f"h{floor_mod % 24:02d}{suffix}{tzsuffix}"
         if chronon == "minute" and cycle == "hour":
-            return f"m{int(np.floor(mod)) % 60:02d}{suffix}"
+            return f"m{floor_mod % 60:02d}{suffix}{tzsuffix}"
+        if chronon == "minute" and cycle == "day":
+            minutes = floor_mod % 1440
+            hour, minute = divmod(minutes, 60)
+            return f"{hour:02d}:{minute:02d}{suffix}{tzsuffix}"
         if chronon == "second" and cycle == "minute":
-            return f"s{int(np.floor(mod)) % 60:02d}{suffix}"
+            return f"s{floor_mod % 60:02d}{suffix}{tzsuffix}"
         if chronon == "second" and cycle == "day":
-            seconds = int(np.floor(mod)) % 86_400
+            seconds = floor_mod % 86_400
             hour, rem = divmod(seconds, 3600)
             minute, second = divmod(rem, 60)
-            return f"{hour:02d}:{minute:02d}:{second:02d}{suffix}"
-        return str(value)
+            return f"{hour:02d}:{minute:02d}:{second:02d}{suffix}{tzsuffix}"
+        return f"{value}{suffix}{tzsuffix}"
 
     def _format_with(self, value: Any, fmt: str) -> str:
         if _is_missing(value):
             return "NA"
+        if isinstance(value, (int, float, np.number)) and not np.isfinite(value):
+            return "Inf" if float(value) > 0 else "-Inf"
         return _format_tokens(value, self, fmt)
 
 
@@ -1231,13 +1530,22 @@ class Mixtime:
                     anchored=False,
                 )
             else:
-                converted = _convert_defined(
-                    values, part.chronon, common, part.calendar
+                converted = _convert_time_values(
+                    values,
+                    part.chronon,
+                    common,
+                    part.calendar,
+                    discrete=False,
                 )
             if mode == "cyclical":
                 assert cycle is not None
                 converted = _cyclical_positions(
-                    converted, common, cycle, part.calendar, part.timezone
+                    converted,
+                    common,
+                    cycle,
+                    part.calendar,
+                    common.timezone,
+                    continuous=(not part.discrete) or (multiple and part.discrete),
                 )
             pieces.append(converted)
         return np.concatenate(pieces)
@@ -1279,61 +1587,45 @@ class Mixtime:
 
         if len(self) == 0:
             raise ValueError(f"{which}() arg is an empty sequence")
+        proxy = self.order_values()
         mode = _mixtime_mode(self.parts)
         if mode is None:
             raise ValueError(f"{which}() arg is an empty sequence")
-        common = _common_chronon(self.parts)
-        cycle = _common_cycle(self.parts) if mode == "cyclical" else None
-        calendar = self.parts[0].calendar
-        timezone = common.timezone or self.parts[0].timezone
-        discrete = all(part.discrete for part in self.parts)
+        missing = np.isnan(proxy)
 
-        pieces: list[np.ndarray] = []
-        for part in self.parts:
-            if mode == "duration":
-                converted = _convert_defined(
-                    part.values,
-                    part.chronon,
-                    common,
-                    part.calendar,
-                    duration=True,
-                    anchored=False,
-                )
-            else:
-                converted = _convert_defined(
-                    part.values, part.chronon, common, part.calendar
-                )
-            pieces.append(converted)
-        values = np.concatenate(pieces)
-        missing = np.isnan(values)
-
-        def scalar(value: float | None) -> Any:
-            """Build a scalar carrying the reduction's metadata."""
+        def missing_scalar() -> Any:
+            """Build a missing scalar carrying the reduction's metadata."""
+            common = _common_chronon(self.parts)
+            cycle = _common_cycle(self.parts) if mode == "cyclical" else None
             return TimeScalar(
-                value,
+                None,
                 common,
                 kind=mode,
-                discrete=discrete,
-                calendar=calendar,
+                discrete=all(part.discrete for part in self.parts),
+                calendar=self.parts[0].calendar,
                 cycle=cycle,
-                timezone=timezone,
+                timezone=common.timezone or self.parts[0].timezone,
             )
 
         if missing.all() or (not skipna and missing.any()):
-            return scalar(None)
-        extreme = np.nanmin(values) if which == "min" else np.nanmax(values)
-        return scalar(float(extreme))
+            return missing_scalar()
+        order = _argsort_proxy(proxy, decreasing=False, na_position="drop")
+        index = int(order[0] if which == "min" else order[-1])
+        # R's Summary selects the original element with order(), so the result
+        # keeps that element's own chronon, cycle, and discreteness.
+        return self.scalar(index)
 
     def min(self, *, skipna: bool = True) -> Any:
-        """Return the earliest value as a :class:`~mixtime.scalar.TimeScalar`.
+        """Return the earliest element as a :class:`~mixtime.scalar.TimeScalar`.
 
-        All parts are converted to their finest shared chronon first, matching
-        R's ``min()``. Missing values are skipped unless ``skipna=False``.
+        Uses R's mixed ordering proxy and returns the selected element with its
+        own chronon and metadata. Missing values are skipped unless
+        ``skipna=False``.
         """
         return self._extreme("min", skipna=skipna)
 
     def max(self, *, skipna: bool = True) -> Any:
-        """Return the latest value as a :class:`~mixtime.scalar.TimeScalar`."""
+        """Return the latest element as a :class:`~mixtime.scalar.TimeScalar`."""
         return self._extreme("max", skipna=skipna)
 
     def _n_extreme(
@@ -1416,6 +1708,16 @@ class Mixtime:
             return np.asarray([], dtype=np.float64)
         return np.concatenate([np.asarray(part.values) for part in self.parts])
 
+    def as_numeric(self) -> np.ndarray:
+        """Concatenate each part's R ``as.numeric()`` view, in part order.
+
+        Cyclical parts contribute their within-cycle positions with the label
+        start offset, matching R's ``as.numeric()`` on a mixed vector.
+        """
+        if not self.parts:
+            return np.asarray([], dtype=np.float64)
+        return np.concatenate([part.as_numeric() for part in self.parts])
+
     def astype(self, chronon: Unit | str, *, discrete: bool | None = None) -> "Mixtime":
         """Convert every part to ``chronon``, keeping part boundaries."""
         return Mixtime([part.astype(chronon, discrete=discrete) for part in self.parts])
@@ -1439,15 +1741,17 @@ def linear_time(
         chronon = _infer_chronon(data, calendar)
     discrete = _infer_discrete(data, discrete)
     unit = _normalize_unit(chronon, calendar, tz=tz)
+    unit = _resolve_constructor_unit(unit, data, tz)
     values = _values_from_data(
-        data, unit, discrete=discrete, calendar=calendar, tz=tz
+        data, unit, discrete=discrete, calendar=calendar, tz=unit.timezone
     )
+    out_tz = None if unit.timezone in (None, "") else unit.timezone
     return LinearTime(
         values,
         unit,
         discrete=discrete,
         calendar=calendar,
-        timezone=tz,
+        timezone=out_tz,
     )
 
 
@@ -1464,17 +1768,20 @@ def cyclical_time(
     calendar = _normalize_calendar(calendar)
     discrete = _infer_discrete(data, discrete)
     unit = _normalize_unit(chronon, calendar, tz=tz)
+    unit = _resolve_constructor_unit(unit, data, tz)
     cycle_unit = _normalize_unit(cycle, calendar, tz=tz)
+    cycle_unit = inherit_props(cycle_unit, unit)
     values = _values_from_data(
-        data, unit, discrete=discrete, calendar=calendar, tz=tz
+        data, unit, discrete=discrete, calendar=calendar, tz=unit.timezone
     )
+    out_tz = None if unit.timezone in (None, "") else unit.timezone
     return CyclicalTime(
         values,
         unit,
         cycle_unit,
         discrete=discrete,
         calendar=calendar,
-        timezone=tz,
+        timezone=out_tz,
     )
 
 
@@ -1520,8 +1827,9 @@ def year(data: Any, *, discrete: bool | None = None, calendar: Calendar = cal_gr
     """Create a year-granularity time vector.
 
     Accepts year strings such as ``"2024"``, full dates, ``date``/``datetime``
-    objects, or sequences of these. Numeric input counts years since 1970, so
-    ``year(2024)`` means 3994, not 2024.
+    objects, or sequences of these. Numeric input is interpreted as a calendar
+    year, matching R: ``year(2024)`` is year 2024 (stored as 54 years since
+    1970). Other linear chronons interpret numeric input as counts since epoch.
     """
     return linear_time(data, calendar.year, discrete=discrete, calendar=calendar, tz=tz)
 
@@ -1780,6 +2088,33 @@ def _convert_defined(
     return result
 
 
+def _convert_time_values(
+    values: Any,
+    from_unit: Unit,
+    to_unit: Unit,
+    calendar: Calendar,
+    *,
+    discrete: bool = False,
+) -> np.ndarray:
+    """Context-aware conversion preserving non-finite values."""
+    values = np.asarray(values, dtype=np.float64)
+    result = np.full(values.shape, np.nan, dtype=np.float64)
+    defined = np.isfinite(values)
+    if np.any(defined):
+        result[defined] = np.asarray(
+            convert_values(
+                values[defined],
+                from_unit,
+                to_unit,
+                calendar,
+                discrete=discrete,
+            ),
+            dtype=np.float64,
+        )
+    result[~defined] = values[~defined]
+    return result
+
+
 def _linear_interval(
     values: np.ndarray,
     chronon: Unit,
@@ -1787,17 +2122,35 @@ def _linear_interval(
     calendar: Calendar,
     discrete: bool,
 ) -> tuple[np.ndarray, np.ndarray]:
-    start = _convert_defined(values, chronon, common, calendar, discrete=False)
+    values = np.asarray(values, dtype=np.float64)
+    start = _convert_time_values(
+        values, chronon, common, calendar, discrete=discrete
+    )
     if not discrete:
         return start, start
-    end = _convert_defined(
-        np.asarray(values, dtype=np.float64) + 1.0,
-        chronon,
-        common,
-        calendar,
-        discrete=False,
-    )
-    return start, end
+    if granules_identical(chronon, common):
+        cardinality = np.ones(values.shape, dtype=np.float64)
+    else:
+        following = _convert_time_values(
+            values + 1.0, chronon, common, calendar, discrete=True
+        )
+        cardinality = following - start
+    return start, start + cardinality
+
+
+def _cyclical_label_start(chronon: Unit, cycle: Unit) -> float:
+    """Return R's 1-based or 0-based starting value for a cyclical label scheme.
+
+    Gregorian month-of-year, quarter, day, and week labels start at 1; month
+    within a quarter falls back to the generic 0-based scheme, as do the
+    sub-day units.
+    """
+    name = chronon.name
+    if name == "month" and cycle.name == "year":
+        return 1.0
+    if name in {"quarter", "day", "week"}:
+        return 1.0
+    return 0.0
 
 
 def _cyclical_positions(
@@ -1806,11 +2159,16 @@ def _cyclical_positions(
     cycle: Unit,
     calendar: Calendar,
     timezone: str | None,
+    *,
+    continuous: bool = False,
 ) -> np.ndarray:
     """Return each value's 0-based position within ``cycle``.
 
-    Missing values stay ``NaN``; :func:`_cycle_offset` is only called for
-    defined entries because the calendar kernel cannot handle ``NaN``.
+    Mirrors R's ``cyclical_position()``: ``chronon_parts()`` supplies the
+    in-cycle position and continuous (double) values then add their fractional
+    chronon part, matching upstream 0.5.2. Missing values stay ``NaN``;
+    :func:`_cycle_offset` is only called for defined entries because the
+    calendar kernel cannot handle ``NaN``.
     """
     values = np.asarray(values, dtype=np.float64)
     positions = np.full(values.shape, np.nan, dtype=np.float64)
@@ -1820,6 +2178,8 @@ def _cyclical_positions(
             _cycle_offset(value, chronon, cycle, calendar, timezone)
             for value in values[defined]
         ]
+        if continuous:
+            positions[defined] += values[defined] - np.floor(values[defined])
     return positions
 
 
@@ -1833,16 +2193,27 @@ def _cyclical_interval(
     timezone: str | None,
 ) -> tuple[np.ndarray, np.ndarray]:
     values = np.asarray(values, dtype=np.float64)
-    converted = _convert_defined(
-        values, chronon, common, calendar, discrete=False
+    converted = _convert_time_values(
+        values, chronon, common, calendar, discrete=discrete
     )
-    start = _cyclical_positions(converted, common, cycle, calendar, timezone)
+    start = _cyclical_positions(
+        converted,
+        common,
+        cycle,
+        calendar,
+        common.timezone,
+        continuous=not discrete,
+    )
     if not discrete:
         return start, start
-    following = _convert_defined(
-        values + 1.0, chronon, common, calendar, discrete=False
-    )
-    return start, start + (following - converted)
+    if granules_identical(chronon, common):
+        cardinality = np.ones(values.shape, dtype=np.float64)
+    else:
+        following = _convert_time_values(
+            values + 1.0, chronon, common, calendar, discrete=True
+        )
+        cardinality = following - converted
+    return start, start + cardinality
 
 
 def _cycle_key(cycle: Unit | None) -> tuple[Any, ...] | None:
@@ -2051,6 +2422,16 @@ def _common_chronon(parts: Iterable[Any]) -> Unit:
     return chronon_glb(units)
 
 
+def _common_timezone(left: Unit, right: Unit) -> str | None:
+    left_tz = None if left.timezone in (None, "") else left.timezone
+    right_tz = None if right.timezone in (None, "") else right.timezone
+    if left_tz is None or right_tz is None:
+        return None
+    if left_tz == right_tz:
+        return left_tz
+    return "UTC"
+
+
 def _common_unit(left: Unit, right: Unit, *, duration: bool) -> Unit:
     """Return the finest unit that can represent both operands.
 
@@ -2065,8 +2446,9 @@ def _common_unit(left: Unit, right: Unit, *, duration: bool) -> Unit:
                 "Cannot combine durations between calendar and fixed units; "
                 "their ratio depends on where in the calendar the duration falls"
             )
+    timezone = _common_timezone(left, right)
     if left.name == right.name:
-        return Unit(left.name, 1, left.calendar or right.calendar, left.timezone)
+        return Unit(left.name, 1, left.calendar or right.calendar, timezone)
     try:
         left_rank = _UNIT_RANK[left.name]
         right_rank = _UNIT_RANK[right.name]
@@ -2081,9 +2463,9 @@ def _common_unit(left: Unit, right: Unit, *, duration: bool) -> Unit:
             # A week does not nest in a calendar month/year, but a day nests in
             # both, so the common chronon is a day rather than a week.
             name = "day" if fixed.name == "week" else fixed.name
-            return Unit(name, 1, left.calendar or right.calendar, fixed.timezone)
+            return Unit(name, 1, left.calendar or right.calendar, timezone)
     finer = left if left_rank >= right_rank else right
-    return Unit(finer.name, 1, left.calendar or right.calendar, finer.timezone)
+    return Unit(finer.name, 1, left.calendar or right.calendar, timezone)
 
 
 _CALENDAR_LIKE = {"year", "quarter", "month"}
@@ -2222,6 +2604,93 @@ def _infer_chronon(data: Any, calendar: Calendar) -> Unit:
     return calendar.day
 
 
+def _check_discrete_conversion(
+    from_unit: Unit, to_unit: Unit, discrete: bool
+) -> None:
+    """Reject discrete conversions whose target chronon does not nest.
+
+    Mirrors R mixtime 0.5.2's ``check_convert_determinate()``: a discrete
+    chronon spans a whole granule, so converting it to a chronon it does not
+    nest within is temporally indeterminate (for example a week to a month).
+    Continuous values are instants and always convert.
+    """
+    if discrete and not _nests_in(from_unit, to_unit):
+        raise ValueError(
+            f"Cannot convert {from_unit!r} to {to_unit!r}, the result is "
+            "temporally indeterminate"
+        )
+
+
+def _resolve_constructor_unit(
+    unit: Unit, data: Any, tz: str | None
+) -> Unit:
+    """Inherit a timezone from context-carrying input when ``tz`` is omitted.
+
+    R's chronon constructors inherit the timezone property from the input
+    chronon unless it was explicitly set. An explicit ``tz=""`` in Python is
+    an internal way to request a naive target (analogous to R's ``tz = NA``).
+    """
+    if tz is not None:
+        return unit
+    if unit.timezone is not None:
+        return unit
+    source_tz = _source_timezone(data)
+    if source_tz is None:
+        return unit
+    return Unit(unit.name, unit.n, unit.calendar, source_tz)
+
+
+def _source_timezone(data: Any) -> str | None:
+    if isinstance(data, Mixtime):
+        if len(data.parts) == 1:
+            return _source_timezone(data.parts[0])
+        return None
+    if isinstance(data, TimeVector):
+        raw = data.chronon.timezone
+        if raw is None:
+            raw = data.timezone
+        return None if raw in (None, "") else raw
+    pandas_values = _pandas_sequence(data)
+    if pandas_values is not None:
+        data = pandas_values
+    if isinstance(data, (list, tuple, np.ndarray)):
+        items = list(data)
+    else:
+        items = [data]
+    for item in items:
+        if _is_missing(item):
+            continue
+        zone = _temporal_zone(item)
+        if zone is not None:
+            return zone
+    return None
+
+
+def _temporal_zone(value: Any) -> str | None:
+    if isinstance(value, np.datetime64):
+        return None
+    if type(value).__name__ == "Timestamp":
+        if value.tzinfo is None:
+            return None
+        key = getattr(value.tzinfo, "key", None)
+        if isinstance(key, str) and key:
+            return key
+        return "UTC" if value.utcoffset() == _dt.timedelta(0) else "UTC"
+    if not isinstance(value, _dt.datetime):
+        return None
+    tzinfo = value.tzinfo
+    if tzinfo is None or value.utcoffset() is None:
+        return None
+    key = getattr(tzinfo, "key", None)
+    if isinstance(key, str) and key:
+        return key
+    if value.utcoffset() == _dt.timedelta(0):
+        return "UTC"
+    # Fixed-offset datetime without an IANA zone name: behave like existing
+    # offset-only datetime handling and normalize to UTC.
+    return "UTC"
+
+
 def _values_from_data(
     data: Any,
     unit: Unit,
@@ -2236,7 +2705,14 @@ def _values_from_data(
                 "Cannot convert a duration to a time point; durations have no "
                 "calendar position"
             )
-        values = calendar.convert(data.values, data.chronon, unit, discrete=discrete)
+        _check_discrete_conversion(data.chronon, unit, data.discrete)
+        values = convert_values(
+            data.values,
+            data.chronon,
+            unit,
+            calendar,
+            discrete=bool(discrete),
+        )
         return _coerce_values(values, discrete)
     if isinstance(data, Mixtime):
         if len(data.parts) != 1:
@@ -2257,16 +2733,26 @@ def _values_from_data(
 
     # Strings and object arrays are parsed according to the chronon.
     if isinstance(data, (str, bytes)) or _is_string_sequence(data):
-        return _parse_for_unit(data, unit, calendar=calendar, tz=tz, discrete=discrete)
+        return _parse_for_unit(
+            data, unit, calendar=calendar, tz=unit.timezone, discrete=discrete
+        )
 
     # Temporal scalars / arrays.
     if _is_temporal(data):
-        values = _temporal_values(data, unit, calendar=calendar, tz=tz, discrete=discrete)
+        values = _temporal_values(
+            data, unit, calendar=calendar, tz=unit.timezone, discrete=discrete
+        )
         return _coerce_values(values, discrete)
 
-    # Numeric values are already chronon counts for linear/cyclical time.
+    # Numeric values are chronon counts for linear/cyclical time, except for
+    # units with a non-zero display epoch (Gregorian years use calendar years).
     values = _as_values(data)
+    if unit.name == "year":
+        values = values - 1970.0
     return _coerce_values(values, discrete)
+
+
+_OFFSET_SUFFIX = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2})\s*$")
 
 
 def _parse_for_unit(
@@ -2277,23 +2763,112 @@ def _parse_for_unit(
     tz: str | None,
     discrete: bool,
 ) -> np.ndarray:
+    items = list(data) if not isinstance(data, (str, bytes)) else [data]
+    if len(items) == 1 and isinstance(items[0], (bytes, np.bytes_)):
+        items = [items[0].decode()]
+
+    local_values: list[float] = []
+    aware_indices: list[int] = []
+    for index, item in enumerate(items):
+        if _is_missing(item):
+            local_values.append(float("nan"))
+            continue
+        text = item.decode() if isinstance(item, (bytes, np.bytes_)) else str(item)
+        if _OFFSET_SUFFIX.search(text.strip()):
+            aware_indices.append(index)
+            local_values.append(float("nan"))
+            continue
+        local_values.append(_parse_local_string(text, unit, calendar, discrete))
+
+    values = np.asarray(local_values, dtype=np.float64)
+    # Strings carrying an explicit UTC offset describe an absolute instant;
+    # convert them from UTC into the target chronon's context, matching the
+    # Python API's existing offset-string normalization.
+    for index in aware_indices:
+        text = items[index]
+        text = text.decode() if isinstance(text, (bytes, np.bytes_)) else str(text)
+        seconds = float(parse_time([text], tz=None)[0])
+        values[index] = float(
+            from_utc(
+                unit, np.asarray([seconds]), calendar, discrete=discrete
+            )[0]
+        )
+
+    if has_offset(tz):
+        resolved, invalid = from_local(
+            unit,
+            values,
+            calendar,
+            discrete=discrete,
+            on_invalid="reject",
+        )
+        resolved = np.asarray(resolved, dtype=np.float64)
+        if np.any(invalid):
+            _warn_skipped_parse(int(np.sum(invalid)), tz)
+        return _coerce_values(resolved, discrete)
+
+    # Naive/UTC parsed values still pass through the no-offset local resolver
+    # so discrete fractional input floors with the ULP-nudged floor.
+    resolved, _ = from_local(
+        unit,
+        values,
+        calendar,
+        discrete=discrete,
+        on_invalid="reject",
+    )
+    return _coerce_values(np.asarray(resolved, dtype=np.float64), discrete)
+
+
+def _parse_local_string(
+    text: str, unit: Unit, calendar: Calendar, discrete: bool
+) -> float:
     name = unit.name
     if name == "year":
-        return _coerce_values(parse_year(data), True)
+        return float(parse_year([text])[0])
     if name == "quarter":
-        return _coerce_values(parse_quarter(data), True)
+        return float(parse_quarter([text])[0])
     if name == "month":
-        return _coerce_values(parse_month(data), True)
+        return float(parse_month([text])[0])
     if name == "day":
-        return _coerce_values(parse_date(data, tz=tz), True)
+        return float(parse_date([text], tz=None)[0])
     if name == "week":
-        return _coerce_values(parse_week(data, tz=tz), True)
-    if name in {"second", "millisecond", "microsecond", "nanosecond",
-                "minute", "hour"}:
-        seconds = parse_time(data, tz=tz)
-        values = calendar.convert(seconds, calendar.second, unit, discrete=discrete)
-        return _coerce_values(values, discrete)
+        return float(parse_week([text], tz=None)[0])
+    if name in {
+        "second",
+        "millisecond",
+        "microsecond",
+        "nanosecond",
+        "minute",
+        "hour",
+    }:
+        seconds = float(parse_time([text], tz=None)[0])
+        return float(
+            convert_graph(
+                np.asarray([seconds]),
+                calendar.second,
+                unit,
+                calendar,
+                discrete=discrete,
+            )[0]
+        )
     raise ValueError(f"String parsing is not implemented for {unit!r}")
+
+
+def _warn_skipped_parse(count: int, tz: str) -> None:
+    phrase = (
+        f"{count} value does not exist"
+        if count == 1
+        else f"{count} values do not exist"
+    )
+    verb = "was" if count == 1 else "were"
+    pronoun = "It falls" if count == 1 else "They fall"
+    warnings.warn(
+        f'{phrase} in time zone "{tz}" and {verb} set to `NA`.\n'
+        f"{pronoun} in local time skipped by a time zone change "
+        "(e.g. when daylight saving starts).",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def _temporal_values(
@@ -2309,39 +2884,143 @@ def _temporal_values(
     else:
         items = [data]
 
-    if unit.name == "day":
-        days = np.asarray(
-            [_temporal_days(item, tz=tz) for item in items], dtype=np.float64
+    out: list[float] = []
+    invalid_count = 0
+    for item in items:
+        if _is_missing(item):
+            out.append(float("nan"))
+            continue
+        out.append(_temporal_one(item, unit, calendar, discrete))
+    values = np.asarray(out, dtype=np.float64)
+    # Naive datetimes interpreted in a zoned time may land in a DST gap.
+    # _temporal_one resolves those to NaN directly; count and warn once here.
+    if has_offset(tz) and np.any(np.isnan(values) & ~np.asarray(
+        [_is_missing(item) for item in items], dtype=bool
+    )):
+        invalid_count = int(
+            np.sum(
+                np.isnan(values)
+                & ~np.asarray([_is_missing(item) for item in items], dtype=bool)
+            )
         )
-        return _round_for_discrete(days / float(unit.n), discrete)
-    if unit.name == "week":
-        days = np.asarray(
-            [_temporal_days(item, tz=tz) for item in items], dtype=np.float64
-        )
-        return _round_for_discrete((days + 3.0) / (7.0 * float(unit.n)), discrete)
-    if unit.name in {"second", "millisecond", "microsecond", "nanosecond",
-                     "minute", "hour"}:
-        seconds = np.asarray(
-            [datetime_to_seconds(item, tz=tz) for item in items], dtype=np.float64
-        )
-        return calendar.convert(seconds, calendar.second, unit, discrete=discrete)
+        if invalid_count:
+            _warn_skipped_parse(invalid_count, tz)
+    return values
 
-    days = np.asarray(
-        [_temporal_days(item, tz=tz) for item in items], dtype=np.float64
+
+def _temporal_one(
+    item: Any,
+    unit: Unit,
+    calendar: Calendar,
+    discrete: bool,
+) -> float:
+    item = _coerce_temporal_item(item)
+    target_tz = unit.timezone
+    target_naive = target_tz in (None, "")
+
+    if isinstance(item, _dt.date) and not isinstance(item, _dt.datetime):
+        if not target_naive:
+            raise ValueError(
+                "Cannot convert from timezone-naive chronon to "
+                "timezone-aware chronon."
+            )
+        days = float((item - _EPOCH_DATE).days)
+        if unit.name in {
+            "second",
+            "millisecond",
+            "microsecond",
+            "nanosecond",
+            "minute",
+            "hour",
+        }:
+            seconds = days * 86_400.0
+            return float(
+                convert_graph(
+                    np.asarray([seconds]),
+                    calendar.second,
+                    unit,
+                    calendar,
+                    discrete=discrete,
+                )[0]
+            )
+        return float(
+            convert_graph(
+                np.asarray([days]),
+                calendar.day,
+                unit,
+                calendar,
+                discrete=discrete,
+            )[0]
+        )
+
+    aware = item.tzinfo is not None and item.utcoffset() is not None
+    if aware:
+        timestamp = float(item.timestamp())
+        if target_naive:
+            # Dropping a timezone keeps the local wall-clock reading.
+            naive = item.replace(tzinfo=None)
+            wall_seconds = float(
+                naive.replace(tzinfo=_dt.timezone.utc).timestamp()
+            )
+            return float(
+                convert_graph(
+                    np.asarray([wall_seconds]),
+                    calendar.second,
+                    unit,
+                    calendar,
+                    discrete=discrete,
+                )[0]
+            )
+        return float(
+            from_utc(unit, np.asarray([timestamp]), calendar, discrete=discrete)[0]
+        )
+
+    wall_seconds = float(
+        item.replace(tzinfo=_dt.timezone.utc).timestamp()
     )
-    return calendar.convert(days, calendar.day, unit, discrete=discrete)
+    if has_offset(target_tz):
+        local = float(
+            convert_graph(
+                np.asarray([wall_seconds]),
+                calendar.second,
+                unit,
+                calendar,
+                discrete=False,
+            )[0]
+        )
+        resolved, invalid = from_local(
+            unit,
+            np.asarray([local]),
+            calendar,
+            discrete=discrete,
+            on_invalid="reject",
+        )
+        if invalid[0]:
+            return np.nan
+        return float(resolved[0])
+    return float(
+        convert_graph(
+            np.asarray([wall_seconds]),
+            calendar.second,
+            unit,
+            calendar,
+            discrete=discrete,
+        )[0]
+    )
 
 
-def _temporal_days(value: Any, *, tz: str | None) -> float:
-    if _is_missing(value):
-        return np.nan
-    if (
-        isinstance(value, _dt.datetime)
-        or isinstance(value, np.datetime64)
-        or type(value).__name__ == "Timestamp"
-    ):
-        return datetime_to_seconds(value, tz=tz) / 86_400.0
-    return date_to_days(value, tz=tz)
+def _coerce_temporal_item(value: Any) -> _dt.date | _dt.datetime:
+    if isinstance(value, np.datetime64):
+        return value.astype("datetime64[us]").item()
+    if isinstance(value, _dt.datetime):
+        return value
+    if isinstance(value, _dt.date):
+        return value
+    if type(value).__name__ == "Timestamp":
+        return value.to_pydatetime()
+    if type(value).__name__ == "Period":
+        return value.start_time.to_pydatetime()
+    raise TypeError(f"Unsupported temporal value: {type(value)!r}")
 
 
 def _round_for_discrete(values: np.ndarray, discrete: bool) -> np.ndarray:
@@ -2479,6 +3158,50 @@ def _format_year_value(value: Any, *, continuous: bool) -> str:
     return f"{base} {frac * 100:.1f}%"
 
 
+def _fraction_suffix(value: Any, discrete: bool) -> str:
+    if discrete:
+        return ""
+    rounded = float(round_ulp(float(value)))
+    if not np.isfinite(rounded):
+        return ""
+    frac = rounded - np.floor(rounded)
+    return f" {frac * 100:.1f}%"
+
+
+def _local_display_value(value: Any, vector: "TimeVector") -> float:
+    if has_offset(vector.chronon.timezone):
+        return float(
+            to_local(
+                vector.chronon,
+                np.asarray([float(value)]),
+                vector.calendar,
+            )[0]
+        )
+    return float(value)
+
+
+def _timezone_abbreviation(value: Any, vector: "TimeVector") -> str:
+    tz = vector.chronon.timezone or vector.timezone
+    if not has_offset(tz) or not np.isfinite(float(value)):
+        return ""
+    start = float(
+        to_utc(
+            vector.chronon,
+            np.asarray([float(value)]),
+            vector.calendar,
+        )[0]
+    )
+    return abbreviation_at(start, tz)
+
+
+def _tz_suffix(value: Any, vector: "TimeVector") -> str:
+    tz = vector.chronon.timezone or vector.timezone
+    if not has_offset(tz):
+        return ""
+    abbr = _timezone_abbreviation(value, vector)
+    return f" {abbr}" if abbr else ""
+
+
 def _date_from_day(value: Any) -> _dt.date:
     return _EPOCH_DATE + _dt.timedelta(days=int(np.floor(value)))
 
@@ -2499,6 +3222,108 @@ def _shift_count(values: np.ndarray, duration: Duration) -> int:
         return time_count
     raise ValueError(
         "duration length must be 1 or match the time vector length"
+    )
+
+
+def _fixed_seconds_for_unit(unit: Unit) -> float | None:
+    factor = {
+        "week": 7 * 86_400.0,
+        "day": 86_400.0,
+        "hour": 3_600.0,
+        "minute": 60.0,
+        "second": 1.0,
+        "millisecond": 1e-3,
+        "microsecond": 1e-6,
+        "nanosecond": 1e-9,
+    }.get(unit.name)
+    if factor is None:
+        return None
+    return factor * float(unit.n)
+
+
+def _fixed_nests_in(from_unit: Unit, to_unit: Unit) -> bool:
+    if from_unit.name == to_unit.name:
+        return float(to_unit.n) % float(from_unit.n) == 0.0
+    fixed_pairs = {
+        ("quarter", "year"),
+        ("month", "year"),
+        ("month", "quarter"),
+        ("hour", "day"),
+        ("minute", "day"),
+        ("minute", "hour"),
+        ("second", "day"),
+        ("second", "hour"),
+        ("second", "minute"),
+        ("millisecond", "second"),
+        ("microsecond", "second"),
+        ("microsecond", "millisecond"),
+        ("nanosecond", "second"),
+        ("nanosecond", "millisecond"),
+        ("nanosecond", "microsecond"),
+        ("day", "week"),
+    }
+    return (from_unit.name, to_unit.name) in fixed_pairs
+
+
+def _shift_needs_clamping(time_unit: Unit, duration_unit: Unit) -> bool:
+    return _nests_in(time_unit, duration_unit) and not _fixed_nests_in(
+        time_unit, duration_unit
+    )
+
+
+def _local_shift_clamped(
+    local: np.ndarray,
+    time_unit: Unit,
+    duration_unit: Unit,
+    amounts: np.ndarray,
+    calendar: Calendar,
+) -> np.ndarray:
+    """Calendar-field shift preserving finer fields and clamping invalid days."""
+    seconds_local = np.asarray(
+        convert_graph(
+            local, time_unit, calendar.second, calendar, discrete=False
+        ),
+        dtype=float,
+    )
+    out_seconds = np.full(seconds_local.shape, np.nan, dtype=float)
+    unit_name = duration_unit.name
+    for index, (seconds, amount) in enumerate(zip(seconds_local, amounts)):
+        if not np.isfinite(seconds) or not np.isfinite(amount):
+            out_seconds[index] = np.nan if np.isfinite(seconds) else seconds
+            continue
+        naive = _dt.datetime(1970, 1, 1) + _dt.timedelta(
+            seconds=float(seconds)
+        )
+        if unit_name in _MONTHS_PER_UNIT:
+            months = float(amount) * float(_MONTHS_PER_UNIT[unit_name])
+            if not float(months).is_integer():
+                raise NotImplementedError(
+                    "fractional month shifts are not implemented; the shift "
+                    "must be a whole number of months. Use a whole-month "
+                    "duration or a day/week duration."
+                )
+            naive = _add_months_local(naive, months)
+        elif unit_name in {"day", "week"}:
+            factor = 7.0 if unit_name == "week" else 1.0
+            naive = naive + _dt.timedelta(days=float(amount) * factor)
+        else:
+            fixed = _fixed_seconds_for_unit(duration_unit)
+            assert fixed is not None
+            naive = naive + _dt.timedelta(
+                seconds=float(amount) * float(fixed)
+            )
+        out_seconds[index] = (
+            naive.replace(tzinfo=_dt.timezone.utc) - _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+        ).total_seconds()
+    return np.asarray(
+        convert_graph(
+            out_seconds,
+            calendar.second,
+            time_unit,
+            calendar,
+            discrete=False,
+        ),
+        dtype=float,
     )
 
 
@@ -2608,29 +3433,19 @@ def _local_naive_from_seconds(
 def _local_naive_to_seconds(
     value: _dt.datetime, tz: str | None
 ) -> float:
-    """Resolve a naive local time to UTC seconds.
-
-    With R's default ``clamp`` strategy, an ambiguous local time resolves to
-    its first occurrence, while a local time skipped by a DST gap moves back by
-    the size of the gap.
-    """
-    if _timezone_is_utc(tz):
-        return value.replace(tzinfo=_dt.timezone.utc).timestamp()
-
-    zone = ZoneInfo(tz)
-    candidates: list[tuple[float, bool]] = []
-    for fold in (0, 1):
-        aware = value.replace(tzinfo=zone, fold=fold)
-        seconds = aware.timestamp()
-        round_trip = _dt.datetime.fromtimestamp(seconds, zone).replace(
-            tzinfo=None
-        )
-        candidates.append((seconds, round_trip == value))
-
-    valid = [seconds for seconds, ok in candidates if ok]
-    if valid:
-        return min(valid)
-    return min(seconds for seconds, _ in candidates)
+    """Resolve a naive local time to UTC seconds with R's default ``clamp``."""
+    wall_seconds = value.replace(tzinfo=_dt.timezone.utc).timestamp()
+    if tz in (None, "", "UTC"):
+        return float(wall_seconds)
+    unit = Unit("second", 1, cal_gregorian, tz)
+    stored, _ = from_local(
+        unit,
+        np.asarray([float(wall_seconds)]),
+        cal_gregorian,
+        discrete=True,
+        on_invalid="clamp",
+    )
+    return float(np.asarray(stored)[0])
 
 
 def _shift_datetime_values(
@@ -2684,6 +3499,14 @@ def _cycle_offset(
     tz: str | None,
 ) -> float:
     """Return the 0-based offset of ``value`` within ``cycle``."""
+    if has_offset(tz):
+        value = float(
+            to_local(
+                chronon,
+                np.asarray([float(value)]),
+                calendar,
+            )[0]
+        )
     c = chronon.name
     y = cycle.name
     if c == "month" and y == "year":
@@ -2691,11 +3514,12 @@ def _cycle_offset(
     if c == "quarter" and y == "year":
         return float(value) % 4.0
     if c == "week" and y == "year":
-        # ISO week number within the ISO year, plus the fraction of the week.
-        week_value = float(value)
-        date_value = _date_from_day(week_value * 7.0)
+        # ISO week number within the ISO year (integer position; continuous
+        # values get their extra fraction added by _cyclical_positions()).
+        whole = np.floor(float(value))
+        date_value = _date_from_day(whole * 7.0)
         iso = date_value.isocalendar()
-        return float(iso.week - 1) + (week_value - np.floor(week_value))
+        return float(iso.week - 1)
     if c == "day" and y == "year":
         days, mod = _rs_day_to_year(np.asarray([float(value)]))
         return float(mod[0])
@@ -2706,9 +3530,6 @@ def _cycle_offset(
         day_fraction = float(value) - np.floor(float(value))
         return float(_date_from_day(value).weekday()) + day_fraction
     if c == "second" and y == "day":
-        if tz not in (None, "", "UTC"):
-            dt = _datetime_from_seconds(value, tz)
-            return float(dt.hour * 3600 + dt.minute * 60 + dt.second + dt.microsecond / 1e6)
         return float(value) % 86_400.0
     # Fallback: find the start of the enclosing cycle and subtract it. This
     # works for generic cycles such as hour-of-day or month-of-quarter, and
@@ -2776,16 +3597,31 @@ def _format_tokens(value: Any, vector: TimeVector, fmt: str) -> str:
     out = fmt
     # R-style component tokens.
     out = re.sub(
-        r"\{lin\((\w+)\)\}",
+        r"\{lin\(([\w]+)(?:\([^)]*\))?[^}]*\)\}",
         lambda m: _component_text(components, m.group(1), cyclical=False),
         out,
     )
     out = re.sub(
-        r"\{cyc\((\w+),\s*(\w+)(?:,[^}]*)?\)\}",
+        r"\{cyc\(([\w]+)(?:\([^)]*\))?,\s*([\w]+)(?:\([^)]*\))?(?:,[^}]*)?\)\}",
         lambda m: _component_text(components, m.group(1), cyclical=True),
         out,
     )
+    out = re.sub(
+        r"\{tz\(\.time[^}]*\)\}",
+        lambda m: _timezone_abbreviation(value, vector),
+        out,
+    )
+    out = re.sub(
+        r"\{frac\(\.time[^}]*\)\}",
+        lambda m: (
+            _fraction_suffix(value, False).strip()
+            if not vector.discrete
+            else f"{(round_ulp(float(value)) - np.floor(round_ulp(float(value)))) * 100:.1f}%"
+        ),
+        out,
+    )
     # strftime-style tokens. Use a private sentinel so literal text survives.
+    abbr = _timezone_abbreviation(value, vector)
     tokens = {
         "%Y": f"{components['year']:04d}",
         "%y": f"{components['year'] % 100:02d}",
@@ -2801,12 +3637,13 @@ def _format_tokens(value: Any, vector: TimeVector, fmt: str) -> str:
         "%j": f"{components['day_of_year']:03d}",
         "%a": _WEEKDAY_ABBR[components["weekday"]],
         "%A": _WEEKDAY_FULL[components["weekday"]],
+        "%Z": abbr,
         "%%": "%",
     }
     # Replace in a single pass so ``%%Y`` is a literal ``%Y`` rather than a
     # year token that happens to be preceded by an escaped percent sign.
     out = re.sub(
-        r"%(?:%|[YymbBdqHMSfjaA])",
+        r"%(?:%|[YymbBdqHMSfjaAZ])",
         lambda match: tokens[match.group(0)],
         out,
     )
@@ -2817,32 +3654,65 @@ def _component_text(components: dict[str, int], name: str, *, cyclical: bool) ->
     if name == "year":
         return f"{components['year']:04d}"
     if name == "quarter":
-        return str(components["quarter"])
+        return f"Q{components['quarter']}" if cyclical else str(components["quarter"])
     if name == "month":
         return _MONTH_ABBR[components["month"] - 1] if cyclical else f"{components['month']:02d}"
     if name == "day":
-        return str(components["day"])
+        return f"{components['day']:02d}" if cyclical else str(components["day"])
+    if name in {"hour", "minute", "second"}:
+        return f"{components[name]:02d}"
+    if name == "millisecond":
+        return f"{components['microsecond'] // 1000:03d}"
+    if name == "microsecond":
+        return f"{components['microsecond']:06d}"
     return str(components.get(name, ""))
 
 
 def _components_for(value: Any, vector: TimeVector) -> dict[str, int]:
     name = vector.chronon.name
+    local_value = value
+    if has_offset(vector.chronon.timezone):
+        local_value = float(
+            to_local(
+                vector.chronon,
+                np.asarray([float(value)]),
+                vector.calendar,
+            )[0]
+        )
     if name == "year":
-        year = int(np.floor(value)) + 1970
+        year = int(np.floor(local_value)) + 1970
         return _date_components(_dt.date(year, 1, 1))
     if name == "quarter":
-        year, quarter = _quarter_parts(value)
+        year, quarter = _quarter_parts(local_value)
         month = (quarter - 1) * 3 + 1
         return _date_components(_dt.date(year, month, 1)) | {"quarter": quarter}
     if name == "month":
-        year, month = _month_parts(value)
-        return _date_components(_dt.date(year, month, 1))
+        year, month = _month_parts(local_value)
+        return _date_components(_dt.date(year, month, 1)) | {"quarter": (month - 1) // 3 + 1}
     if name == "week":
-        return _date_components(_date_from_day(float(value) * 7.0))
+        return _date_components(
+            _date_from_day(np.floor(float(local_value)) * 7.0)
+        )
     if name == "day":
-        return _date_components(_date_from_day(value))
-    if name in {"second", "millisecond", "microsecond", "nanosecond"}:
-        dt = _datetime_from_seconds(value, vector.timezone)
+        return _date_components(_date_from_day(local_value))
+    if name in {
+        "hour",
+        "minute",
+        "second",
+        "millisecond",
+        "microsecond",
+        "nanosecond",
+    }:
+        seconds = float(
+            convert_graph(
+                np.asarray([local_value]),
+                vector.chronon,
+                vector.calendar.second,
+                vector.calendar,
+                discrete=False,
+            )[0]
+        )
+        dt = _datetime_from_seconds(seconds, "UTC")
         return _date_components(dt) | {
             "hour": dt.hour,
             "minute": dt.minute,
