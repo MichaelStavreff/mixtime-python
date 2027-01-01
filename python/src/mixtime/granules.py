@@ -74,6 +74,46 @@ def chronon_common(*objects: Any, ptype: Unit | str | None = None) -> Unit:
     return chronon_glb(*objects, ptype=ptype)
 
 
+_FIXED_ADJACENCY = {
+    "year": {"quarter", "month"},
+    "quarter": {"year", "month"},
+    "month": {"year", "quarter"},
+    "day": {"hour", "week"},
+    "week": {"day"},
+    "hour": {"day", "minute"},
+    "minute": {"hour", "second"},
+    "second": {"minute", "millisecond"},
+    "millisecond": {"second", "microsecond"},
+    "microsecond": {"millisecond", "nanosecond"},
+    "nanosecond": {"microsecond"},
+}
+
+
+def chronon_cardinality_is_fixed(left: Unit | str, right: Unit | str) -> bool:
+    """Return whether two chronons have a constant, context-free ratio.
+
+    Mirrors R 0.5.2's ``chronon_cardinality_is_fixed()``: same unit classes
+    and units connected only by fixed-cardinality relationships (months and
+    years, sub-day to day, day/week) are fixed; pairs such as days/month or
+    weeks/year vary with the calendar position.
+    """
+    left_unit = _normalize_unit(left)
+    right_unit = _normalize_unit(right)
+    if left_unit.name == right_unit.name:
+        return True
+    seen = {left_unit.name}
+    stack = [left_unit.name]
+    while stack:
+        current = stack.pop()
+        if current == right_unit.name:
+            return True
+        for neighbour in _FIXED_ADJACENCY.get(current, ()):
+            if neighbour not in seen:
+                seen.add(neighbour)
+                stack.append(neighbour)
+    return False
+
+
 def _collect_units(objects: tuple[Any, ...]) -> list[Unit]:
     units: list[Unit] = []
 

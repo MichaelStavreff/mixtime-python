@@ -314,6 +314,7 @@ class TimeVector:
         *,
         decreasing: bool = False,
         na_position: str = "last",
+        align_discrete: float = 0.5,
     ) -> np.ndarray:
         """Return positions that sort this vector chronologically.
 
@@ -331,6 +332,7 @@ class TimeVector:
         *,
         decreasing: bool = False,
         na_position: str = "drop",
+        align_discrete: float = 0.5,
     ) -> "TimeVector":
         """Sort chronologically; missing values are dropped by default.
 
@@ -1668,13 +1670,14 @@ class Mixtime:
         return self._compare_scalars_against(operands, ">=")
 
     # -- ordering ----------------------------------------------------------
-    def order_values(self) -> np.ndarray:
+    def order_values(self, *, align_discrete: float = 0.5) -> np.ndarray:
         """Return R's ``vec_proxy_order`` for this mixed vector.
 
         Every part is converted to the finest shared chronon. Discrete values
-        are nudged by half a chronon before conversion so a span sorts at its
-        midpoint, matching R. Cyclical parts then order by their position
-        within the shared cycle rather than their absolute chronon count.
+        are nudged by ``align_discrete`` chronons before conversion (default
+        0.5, a span's midpoint), matching R. Cyclical parts then order by their
+        position within the shared cycle rather than their absolute chronon
+        count.
         """
         if not self.parts:
             return np.asarray([], dtype=np.float64)
@@ -1689,7 +1692,7 @@ class Mixtime:
         for part in self.parts:
             values = np.asarray(part.values, dtype=np.float64)
             if multiple and part.discrete:
-                values = values + 0.5
+                values = values + float(align_discrete)
             if mode == "duration":
                 converted = _convert_defined(
                     values,
@@ -1729,14 +1732,16 @@ class Mixtime:
         *,
         decreasing: bool = False,
         na_position: str = "last",
+        align_discrete: float = 0.5,
     ) -> np.ndarray:
         """Return positions that sort this vector chronologically.
 
         ``na_position`` is ``"first"``, ``"last"``, or ``"drop"``. The default
-        keeps missing values last, matching R's ``order()``.
+        keeps missing values last, matching R's ``order()``. ``align_discrete``
+        is the fractional position within a discrete span used for ordering.
         """
         return _argsort_proxy(
-            self.order_values(),
+            self.order_values(align_discrete=align_discrete),
             decreasing=decreasing,
             na_position=na_position,
         )
@@ -1746,14 +1751,20 @@ class Mixtime:
         *,
         decreasing: bool = False,
         na_position: str = "drop",
+        align_discrete: float = 0.5,
     ) -> "Mixtime":
         """Sort chronologically; missing values are dropped by default.
 
         R's ``sort()`` drops missing values unless ``na.last`` is supplied, so
-        ``na_position="drop"`` is the default here.
+        ``na_position="drop"`` is the default here. ``align_discrete`` is the
+        fractional position within a discrete span used for ordering.
         """
         return self.take(
-            self.argsort(decreasing=decreasing, na_position=na_position)
+            self.argsort(
+                decreasing=decreasing,
+                na_position=na_position,
+                align_discrete=align_discrete,
+            )
         )
 
     def _extreme(self, which: str, *, skipna: bool = False) -> Any:
@@ -2505,9 +2516,10 @@ def _free_shift_numeric(
     return _free_apply_shift(x, sign * values)
 
 
-def _free_shift_duration(
-    x: "CyclicalFree", other: "Duration", sign: int
-) -> "CyclicalFree":
+def _free_duration_counts(
+    x: "CyclicalFree", other: "Duration"
+) -> np.ndarray:
+    """Convert a duration to whole free-chronon counts for ``x``."""
     by_unit = Unit(
         other.chronon.name,
         other.chronon.n,
@@ -2537,7 +2549,13 @@ def _free_shift_duration(
             "fractional number of its chronons: the result is temporally "
             "indeterminate"
         )
-    return _free_apply_shift(x, sign * np.round(amounts))
+    return np.round(amounts)
+
+
+def _free_shift_duration(
+    x: "CyclicalFree", other: "Duration", sign: int
+) -> "CyclicalFree":
+    return _free_apply_shift(x, sign * _free_duration_counts(x, other))
 
 
 def _free_scale_values(

@@ -452,7 +452,10 @@ Ported:
   `seq`, and `time_compose`
 - underspecified free cyclical time (`CyclicalFree` / R's `mt_cyclical_free`):
   bare numeric cyclical constructors, formatting, wrapping arithmetic,
-  subtraction, comparison/ordering, and `time_is_cyclical_free()`
+  subtraction, comparison/ordering, free sequences, and
+  `time_is_cyclical_free()`
+- `chronon_cardinality_is_fixed()` and `sort(align_discrete=)` / ordering
+  alignment
 - chronon bounds (`chronon_glb`, `chronon_lub`, and deprecated warning alias
   `chronon_common`) and circular sums (`circsum`)
 - optional pandas `Series`/`Index` input, `PeriodIndex`/`DatetimeIndex` output,
@@ -464,12 +467,12 @@ Ported:
 
 Not yet ported in the 0.5.x phase:
 
-- `chronon_traverse()`, public `chronon_cardinality_is_fixed()`, and the unit
-  naming/scheme API (`unit_labels`, `unit_scheme`, `vocab`)
+- `chronon_traverse()` and the unit naming/scheme API (`unit_labels`,
+  `unit_scheme`, `vocab`)
 - the `dur()` duration format/parse token
-- global `mixtime.on_invalid` and `mixtime.on_ambiguous` options,
-  `sort(align_discrete=)`, free cyclical `seq()`/math summaries, and remaining
-  0.5.x coercion/numeric-conversion and calendar-mismatch edge cases
+- global `mixtime.on_invalid` and `mixtime.on_ambiguous` options, free
+  cyclical math/summary helpers, and remaining 0.5.x
+  coercion/numeric-conversion and calendar-mismatch edge cases
 - `zoo::yearmon()` / `yearqtr()` / tsibble coercion helpers
 
 Broader deferred surface:

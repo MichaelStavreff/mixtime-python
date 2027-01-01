@@ -43,7 +43,9 @@ out <- list(
   cyclical_free = list(),
   cyclical_free_comparisons = list(),
   cyclical_free_ordering = list(),
-  invalid_strategies = list()
+  invalid_strategies = list(),
+  fixed_cardinality = list(),
+  align_discrete = list()
 )
 
 chronon_info <- function(x) {
@@ -288,6 +290,23 @@ add_free_comparison <- function(name, value) {
   out$cyclical_free_comparisons[[length(out$cyclical_free_comparisons) + 1L]] <<- list(
     name = name,
     result = as.logical(value)
+  )
+}
+
+add_fixed <- function(name, x, y) {
+  out$fixed_cardinality[[length(out$fixed_cardinality) + 1L]] <<- list(
+    name = name,
+    result = chronon_cardinality_is_fixed(x, y)
+  )
+}
+
+add_align <- function(name, x) {
+  out$align_discrete[[length(out$align_discrete) + 1L]] <<- list(
+    name = name,
+    formatted = as.character(format(x)),
+    default = as.character(format(sort(x))),
+    zero = as.character(format(sort(x, align_discrete = 0))),
+    one = as.character(format(sort(x, align_discrete = 1)))
   )
 }
 
@@ -1110,6 +1129,15 @@ add_case("cyclical_free", "month_sub_wrap",
          month_of_year(c(1, 2)) - 1, "cyclical_free")
 add_case("cyclical_free", "month_shift_duration",
          month_of_year(c(11, 12, 1)) + months(2), "cyclical_free")
+add_case("cyclical_free", "month_seq_descending",
+         seq(month_of_year(11), month_of_year(2), by = -1),
+         "cyclical_free")
+add_case("cyclical_free", "month_seq_ascending",
+         seq(month_of_year(1), month_of_year(12), by = 1),
+         "cyclical_free")
+add_case("cyclical_free", "day_of_week_seq_length",
+         seq(day_of_week(6), day_of_week(3), length.out = 4),
+         "cyclical_free")
 add_case("cyclical_free", "month_difference",
          month_of_year(c(3, 1)) - month_of_year(1), "duration")
 add_case("cyclical_free", "day_difference",
@@ -1170,6 +1198,16 @@ for (entry in invalid_strategies) {
     add_case("invalid_strategies", name, result, "linear")
   }
 }
+
+add_fixed("month_year", cal_gregorian$month(1L), cal_gregorian$year(1L))
+add_fixed("day_month", cal_gregorian$day(1L), cal_gregorian$month(1L))
+add_fixed("day_hour", cal_gregorian$day(1L), cal_gregorian$hour(1L))
+add_fixed("week_year", cal_isoweek$week(1L), cal_isoweek$year(1L))
+add_fixed("second_day", cal_gregorian$second(1L), cal_gregorian$day(1L))
+add_align(
+  "mixed",
+  c(yearmonth("2024-01"), date("2024-01-31"), year(2024L))
+)
 
 # -- utility and chronon-bound cases -------------------------------------
 add_circsum("basic", c(1, 2, 3, 4), 2, 2)

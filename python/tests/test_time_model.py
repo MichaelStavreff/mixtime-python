@@ -227,6 +227,15 @@ CYCLICAL_FREE_INPUTS = {
     "month_sub_wrap": lambda: mt.month_of_year([1, 2]) - 1,
     "month_shift_duration": lambda: mt.month_of_year([11, 12, 1])
     + mt.months(2),
+    "month_seq_descending": lambda: mt.seq(
+        mt.month_of_year(11), mt.month_of_year(2), by=-1
+    ),
+    "month_seq_ascending": lambda: mt.seq(
+        mt.month_of_year(1), mt.month_of_year(12), by=1
+    ),
+    "day_of_week_seq_length": lambda: mt.seq(
+        mt.day_of_week(6), mt.day_of_week(3), length_out=4
+    ),
     "month_difference": lambda: mt.month_of_year([3, 1])
     - mt.month_of_year(1),
     "day_difference": lambda: mt.day_of_month([31, 1])
@@ -1670,6 +1679,52 @@ def test_components_and_compose_python_api():
         mt.time_components(mt.date("2024-01-01"))
     with pytest.raises(TypeError, match="need values"):
         mt.time_compose(mt.lin("year"))
+
+
+FIXED_CARDINALITY_INPUTS = {
+    "month_year": lambda: mt.chronon_cardinality_is_fixed(
+        mt.cal_gregorian.month, mt.cal_gregorian.year
+    ),
+    "day_month": lambda: mt.chronon_cardinality_is_fixed(
+        mt.cal_gregorian.day, mt.cal_gregorian.month
+    ),
+    "day_hour": lambda: mt.chronon_cardinality_is_fixed(
+        mt.cal_gregorian.day, mt.cal_gregorian.hour
+    ),
+    "week_year": lambda: mt.chronon_cardinality_is_fixed(
+        mt.cal_gregorian.week, mt.cal_gregorian.year
+    ),
+    "second_day": lambda: mt.chronon_cardinality_is_fixed(
+        mt.cal_gregorian.second, mt.cal_gregorian.day
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["fixed_cardinality"], ids=lambda c: c["name"]
+)
+def test_fixed_cardinality(case):
+    assert FIXED_CARDINALITY_INPUTS[case["name"]]() is case["result"]
+
+
+ALIGN_DISCRETE_INPUTS = {
+    "mixed": lambda: mt.mixtime(
+        mt.yearmonth("2024-01"),
+        mt.date("2024-01-31"),
+        mt.year("2024"),
+    )
+}
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["align_discrete"], ids=lambda c: c["name"]
+)
+def test_align_discrete(case):
+    x = ALIGN_DISCRETE_INPUTS[case["name"]]()
+    _assert_formatted(x.format(), case["formatted"])
+    _assert_formatted(x.sort().format(), case["default"])
+    _assert_formatted(x.sort(align_discrete=0).format(), case["zero"])
+    _assert_formatted(x.sort(align_discrete=1).format(), case["one"])
 
 
 GRANULE_INPUTS = {

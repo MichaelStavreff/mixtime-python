@@ -3384,6 +3384,42 @@
       "formatted": ["Jan", "Feb", "Mar"]
     },
     {
+      "name": "month_seq_descending",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [11, 10, 9, 8, 7, 6, 5, 4, 3, 2],
+      "formatted": ["Nov", "Oct", "Sep", "Aug", "Jul", "Jun", "May", "Apr", "Mar", "Feb"]
+    },
+    {
+      "name": "month_seq_ascending",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+      "formatted": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    },
+    {
+      "name": "day_of_week_seq_length",
+      "kind": "cyclical_free",
+      "chronon": "day",
+      "n": 1,
+      "cycle": "week",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [6, 5, 4, 3],
+      "formatted": ["Sat", "Fri", "Thu", "Wed"]
+    },
+    {
       "name": "month_difference",
       "kind": "duration",
       "chronon": "month",
@@ -3762,6 +3798,37 @@
       "discrete": true,
       "values": null,
       "formatted": "NA"
+    }
+  ],
+  "fixed_cardinality": [
+    {
+      "name": "month_year",
+      "result": true
+    },
+    {
+      "name": "day_month",
+      "result": false
+    },
+    {
+      "name": "day_hour",
+      "result": true
+    },
+    {
+      "name": "week_year",
+      "result": false
+    },
+    {
+      "name": "second_day",
+      "result": true
+    }
+  ],
+  "align_discrete": [
+    {
+      "name": "mixed",
+      "formatted": ["2024 Jan", "2024-01-31", "2024"],
+      "default": ["2024 Jan", "2024-01-31", "2024"],
+      "zero": ["2024 Jan", "2024", "2024-01-31"],
+      "one": ["2024 Jan", "2024-01-31", "2024"]
     }
   ],
   "uniqueness": [

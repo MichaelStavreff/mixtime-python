@@ -21,7 +21,10 @@ from .time import (
     _check_duration_shift,
     _check_on_invalid,
     _coerce_values,
+    _cycle_cardinality,
     _date_from_day,
+    _free_cycle_length,
+    _free_duration_counts,
     _local_naive_from_seconds,
 )
 from .tzconvert import convert_graph, convert_values, floor_ulp, has_offset, inherit_props, to_local
@@ -112,6 +115,11 @@ def seq(
         raise ValueError("seq() does not support mixing calendars")
     _check_on_invalid(on_invalid)
 
+    if isinstance(start, CyclicalFree) or isinstance(end, CyclicalFree):
+        return _seq_cyclical_free(
+            start, end, by, length_out=length_out
+        )
+
     if length_out is not None:
         if by is not None:
             raise ValueError(
@@ -160,6 +168,134 @@ def seq(
     if np.isclose(values[-1], finish):
         values[-1] = finish
     return start._new(_coerce_values(values, start.discrete))
+
+
+def _seq_cyclical_free(
+    start: TimeVector,
+    end: TimeVector,
+    by: Any,
+    *,
+    length_out: int | None = None,
+) -> CyclicalFree:
+    if not isinstance(start, CyclicalFree) or not isinstance(end, CyclicalFree):
+        raise ValueError(
+            "Sequences need both ends to be positions of the same kind of "
+            "cyclical time."
+        )
+    if start.calendar is not end.calendar:
+        raise ValueError("seq() does not support mixing calendars")
+    if not (
+        start.chronon.name == end.chronon.name
+        and float(start.chronon.n) == float(end.chronon.n)
+        and start.cycle is not None
+        and end.cycle is not None
+        and start.cycle.name == end.cycle.name
+        and float(start.cycle.n) == float(end.cycle.n)
+    ):
+        raise ValueError(
+            "Sequences need both ends to be positions of the same chronon in "
+            "the same cycle."
+        )
+    length = _free_cycle_length(start)
+    if length is None:
+        raise ValueError(
+            f"The number of {start.chronon.name} chronons in one "
+            f"{start.cycle.name} varies, so a free cyclical sequence cannot "
+            "be created until it is located in a specific cycle"
+        )
+    begin = float(start.values[0])
+    finish = float(end.values[0])
+    if length_out is not None:
+        if by is not None:
+            raise ValueError(
+                "seq() does not support combining by and length_out; use one "
+                "or the other"
+            )
+        if not np.isfinite(length_out) or length_out < 0:
+            raise ValueError("length_out must be a finite value >= 0")
+        count = int(np.ceil(length_out))
+        if count == 0:
+            return CyclicalFree(
+                [],
+                start.chronon,
+                start.cycle,
+                discrete=start.discrete,
+                calendar=start.calendar,
+            )
+        values = np.linspace(begin, finish, count)
+    elif by is None:
+        if finish >= begin:
+            step = 1.0
+        else:
+            step = -1.0
+        count = int(np.floor((finish - begin) / step + 1e-12)) + 1
+        values = begin + step * np.arange(count)
+    else:
+        if isinstance(by, Duration):
+            if len(by) != 1:
+                raise ValueError("by duration must have length 1")
+            step = float(_free_duration_counts(start, by)[0])
+        elif isinstance(by, Unit):
+            base = Unit(
+                by.name,
+                1,
+                by.calendar or start.calendar,
+                None,
+            )
+            per = _cycle_cardinality(start.chronon, base, start.calendar)
+            if per is None:
+                raise ValueError(
+                    f"Can't step a free {start.chronon.name}-of-"
+                    f"{start.cycle.name} sequence by {by.name}: the result "
+                    "is temporally indeterminate"
+                )
+            if per >= length:
+                raise ValueError(
+                    f"Can't step a free {start.chronon.name}-of-"
+                    f"{start.cycle.name} sequence by a whole {start.cycle.name} "
+                    "or more: the result is temporally indeterminate"
+                )
+            amount = float(by.n) * per
+            if abs(amount - round(amount)) >= np.sqrt(
+                np.finfo(np.float64).eps
+            ):
+                raise ValueError(
+                    f"Can't step a free {start.chronon.name}-of-"
+                    f"{start.cycle.name} sequence by a fractional number of "
+                    "its chronons: the result is temporally indeterminate"
+                )
+            step = float(round(amount))
+        elif isinstance(by, str):
+            unit = _parse_step_unit(by, start.calendar)
+            return _seq_cyclical_free(start, end, unit, length_out=length_out)
+        elif np.isscalar(by):
+            step = float(by)
+        else:
+            raise TypeError(f"Unsupported seq() step: {type(by)!r}")
+        if not np.isfinite(step) or step == 0:
+            raise ValueError("by must be a finite non-zero step")
+        if (finish - begin) * step < 0:
+            raise ValueError("wrong sign in 'by' argument")
+        count = int(np.floor((finish - begin) / step + 1e-12)) + 1
+        values = begin + step * np.arange(count)
+        if np.isclose(values[-1], finish):
+            values[-1] = finish
+    values = np.mod(values, length)
+    out_discrete = bool(
+        start.discrete
+        and np.all(np.isfinite(values) & (values == np.round(values)))
+    )
+    if out_discrete:
+        out_values = _coerce_values(np.round(values), True)
+    else:
+        out_values = _coerce_values(values, False)
+    return CyclicalFree(
+        out_values,
+        start.chronon,
+        start.cycle,
+        discrete=out_discrete,
+        calendar=start.calendar,
+    )
 
 
 _CALENDAR_STEP_UNITS = {"day", "week", "month", "quarter", "year"}

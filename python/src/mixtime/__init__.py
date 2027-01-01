@@ -26,7 +26,12 @@ from .components import (
     time_components,
     time_compose,
 )
-from .granules import chronon_common, chronon_glb, chronon_lub
+from .granules import (
+    chronon_cardinality_is_fixed,
+    chronon_common,
+    chronon_glb,
+    chronon_lub,
+)
 from .metadata import is_mixtime, time_calendar, time_chronon, time_cycle
 from .ops import circsum, seq, time_ceiling, time_floor, time_round, time_shift
 from .predicates import (
@@ -127,6 +132,7 @@ __all__ = [
     "circsum",
     "chronon_glb",
     "chronon_lub",
+    "chronon_cardinality_is_fixed",
     "chronon_common",
     # metadata
     "is_mixtime",

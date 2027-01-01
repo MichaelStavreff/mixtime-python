@@ -452,15 +452,17 @@ Gregorian chronon values and default formatted output.
   0-based raw offsets, label-start-aware `as_numeric()`, R formatting,
   wrapping shifts for fixed cycles, free subtraction, total-order comparisons
   (including against located cyclical values), ordering, and
-  `time_is_cyclical_free()`. Variable cycles raise for shifts; free `seq()` and
-  math/summary helpers remain unported.
+  `time_is_cyclical_free()`. Variable cycles raise for shifts; free `seq()`
+  supports endpoint, step, and `length_out` runs; free math/summary helpers
+  remain unported.
 - **Unported 0.5.x surface.** Python does not yet implement
-  `chronon_traverse()`, `chronon_cardinality_is_fixed()`, the unit scheme API
-  (`unit_labels`, `unit_scheme`, `vocab`), the `dur()` duration format/parse
-  token, global `mixtime.on_invalid` and `mixtime.on_ambiguous` options,
-  `sort(align_discrete=)`, free cyclical sequence/math summaries, or the
-  remaining zoo/tsibble coercion helpers. These are deferred to Phase B; the
-  shared Gregorian behavior ported here is pinned against R 0.5.2 fixtures.
+  `chronon_traverse()`, the unit scheme API (`unit_labels`, `unit_scheme`,
+  `vocab`), the `dur()` duration format/parse token, global
+  `mixtime.on_invalid` and `mixtime.on_ambiguous` options, free cyclical
+  math/summary helpers, or the remaining zoo/tsibble coercion helpers. These
+  are deferred to Phase B; the shared Gregorian behavior ported here is pinned
+  against R 0.5.2 fixtures. `chronon_cardinality_is_fixed()` and
+  `sort(align_discrete=)` are implemented.
 - **Comparison operands.** Time points use R's half-open interval rule, so a
   discrete month is not equal to its first day and ordering is interval-based
   across chronons. `Mixtime` comparisons are element-wise, broadcast a
