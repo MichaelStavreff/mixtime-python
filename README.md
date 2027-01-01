@@ -245,9 +245,9 @@ length-one operand and raise on other length mismatches. Missing values
 compare equal in `==` masks; ordering comparisons involving a missing value
 are `False`, where R would return `NA`. `TimeVector.min()`/`max()` and
 `Mixtime.min()`/`max()` follow R's proxy ordering and return the actual selected
-element as a `TimeScalar` (preserving its chronon, kind, and discreteness),
-skip missing values by default, and accept `skipna=False` for R's
-`na.rm = FALSE` behaviour.
+element as a `TimeScalar` (preserving its chronon, kind, and discreteness);
+missing values propagate by default like R's `na.rm = FALSE`, and
+`skipna=True` skips them.
 
 ### pandas columns
 
@@ -447,8 +447,12 @@ Ported:
 - type predicates and granule determinacy/completeness predicates
 - Gregorian component extraction and composition (`time_components`,
   `time_compose`, `lin`, `cyc`), including R 0.5.2's fixed-cardinality rule for
-  composition without `lin()` and `time_compose(on_ambiguous=, offset=)` DST
-  ambiguity/offset resolution
+  composition without `lin()`, `time_compose(on_ambiguous=, offset=)` DST
+  ambiguity/offset resolution, and `on_invalid=` handled across `time_shift`,
+  `seq`, and `time_compose`
+- underspecified free cyclical time (`CyclicalFree` / R's `mt_cyclical_free`):
+  bare numeric cyclical constructors, formatting, wrapping arithmetic,
+  subtraction, comparison/ordering, and `time_is_cyclical_free()`
 - chronon bounds (`chronon_glb`, `chronon_lub`, and deprecated warning alias
   `chronon_common`) and circular sums (`circsum`)
 - optional pandas `Series`/`Index` input, `PeriodIndex`/`DatetimeIndex` output,
@@ -460,15 +464,12 @@ Ported:
 
 Not yet ported in the 0.5.x phase:
 
-- underspecified cyclical time (`mt_cyclical_free`): bare numeric cyclical
-  constructors, free arithmetic/wrapping, comparison/sorting, and
-  `time_is_cyclical_free()`
 - `chronon_traverse()`, public `chronon_cardinality_is_fixed()`, and the unit
   naming/scheme API (`unit_labels`, `unit_scheme`, `vocab`)
 - the `dur()` duration format/parse token
-- `time_compose(on_invalid=)`/global `mixtime.on_invalid` and
-  `mixtime.on_ambiguous` options, `sort(align_discrete=)`, and remaining 0.5.x
-  coercion/numeric-conversion and calendar-mismatch edge cases
+- global `mixtime.on_invalid` and `mixtime.on_ambiguous` options,
+  `sort(align_discrete=)`, free cyclical `seq()`/math summaries, and remaining
+  0.5.x coercion/numeric-conversion and calendar-mismatch edge cases
 - `zoo::yearmon()` / `yearqtr()` / tsibble coercion helpers
 
 Broader deferred surface:
@@ -479,8 +480,7 @@ Broader deferred surface:
 - ggplot2 and tsibble integration
 - complete `Mixtime` arithmetic beyond duration shifts and time-point
   differences; full non-pandas columnar coercion remains incomplete
-- shifts requiring a fractional month and R's alternative `on_invalid` DST
-  resolutions
+- shifts requiring a fractional month
 - shifts from calendar chronons to finer fixed units (for example,
   `yearmonth + days(1)`)
 - R's `seq(from, length.out=, by=)` form

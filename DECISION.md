@@ -73,23 +73,43 @@ Shared behavior updated for 0.5.2:
   and timezone-aware constructor, operation, component, composition, format,
   and fractional-zone fixtures were added.
 
+Compatibility hardening after Phase A (2027-01-01):
+
+- **Free cyclical time.** Bare numeric cyclical constructors now build
+  `CyclicalFree` (R's `mt_cyclical_free`) with 0-based raw offsets, label-start
+  `as_numeric()`, R formatting/token display, fixed-cycle wrapping shifts,
+  free subtraction, total-order comparison (including vs located cyclical
+  values), ordering, and `time_is_cyclical_free()`. `time_compose()` without a
+  `lin()` anchor now returns `CyclicalFree`. Free `seq()` and math/summary
+  helpers remain unported.
+- **`on_invalid` strategies.** `time_shift()`, `seq()`, and `time_compose()`
+  accept `on_invalid=` (`clamp`, `previous`, `next`, `overflow`, `reject`,
+  `error`), covering invalid month days and DST gaps; `reject` warns and
+  returns `NA`, while `error` raises `ValueError`. Operators remain on the
+  default `clamp`. Global R options are not exposed.
+- **Missing-value reductions.** `TimeVector.min()`/`max()` and
+  `Mixtime.min()`/`max()` now propagate missing values by default, matching R's
+  `na.rm = FALSE`; `skipna=True` is the Python extension. Comparison masks
+  remain boolean rather than nullable, and pandas' own `skipna=True` defaults
+  are unchanged.
+- **Fixtures/tests.** Added R-generated fixtures for free cyclical time,
+  comparisons, ordering, `on_invalid` strategies, and cyclical-free
+  predicates. Python suite now 447 tests, Rust 14.
+
 Phase B deferred for the 0.5.x surface:
 
-- underspecified cyclical time (`mt_cyclical_free`): bare numeric cyclical
-  constructors, free arithmetic/wrapping, free comparison/sorting, and
-  `time_is_cyclical_free()`;
 - `chronon_traverse()`, public `chronon_cardinality_is_fixed()`, and the unit
   scheme API (`unit_labels`, `unit_scheme`, `vocab`);
 - the `dur()` duration format and parse token;
-- `time_compose(on_invalid=)`/global `mixtime.on_invalid` and
-  `mixtime.on_ambiguous` options, `sort(align_discrete=)`, and the remaining
-  0.5.x coercion/numeric-conversion and calendar-mismatch edge cases;
+- global `mixtime.on_invalid` and `mixtime.on_ambiguous` options,
+  `sort(align_discrete=)`, free cyclical `seq()`/math summaries, and the
+  remaining 0.5.x coercion/numeric-conversion and calendar-mismatch edge cases;
 - `zoo::yearmon()` / `yearqtr()` / tsibble coercion helpers.
 
 The broader deferred surface below (non-Gregorian calendars, full format
 language, complete vctrs/S7 coercion, and remaining shifts/sequences) is
 unchanged. Verification after the Phase A update: fixtures regenerated with R
-`mixtime` 0.5.2, `cargo test` 14 passed, and `uv run pytest` 397 passed.
+`mixtime` 0.5.2, `cargo test` 14 passed, and `uv run pytest` 447 passed.
 Historical notes below describe earlier releases and are retained as the record
 of how the port arrived at this point.
 
@@ -254,8 +274,7 @@ Deferred:
   operators remain partial,
 - shifts from calendar chronons to finer fixed units (for example,
   `yearmonth + days(1)`),
-- shifts requiring a fractional month and R's alternative `on_invalid` DST
-  resolutions,
+- shifts requiring a fractional month,
 - R's `seq(from, length_out=, by=)` form.
 
 This update supersedes the "Option 1 selected" status below. The option analysis

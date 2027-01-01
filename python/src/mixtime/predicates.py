@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from .time import CyclicalTime, Duration, LinearTime, Mixtime, TimeVector
+from .time import CyclicalFree, CyclicalTime, Duration, LinearTime, Mixtime, TimeVector
 from .units import Unit, _nests_in
 
 
@@ -20,8 +20,13 @@ def time_is_linear(x: Any) -> np.ndarray:
 
 
 def time_is_cyclical(x: Any) -> np.ndarray:
-    """Return a boolean vector identifying cyclical time elements."""
+    """Return a boolean vector identifying located cyclical time elements."""
     return _type_mask(x, CyclicalTime)
+
+
+def time_is_cyclical_free(x: Any) -> np.ndarray:
+    """Return a boolean vector identifying underspecified free cyclical time."""
+    return _type_mask(x, CyclicalFree)
 
 
 def time_is_duration(x: Any) -> np.ndarray:

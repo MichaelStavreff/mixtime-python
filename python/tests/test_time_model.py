@@ -216,6 +216,197 @@ def test_cyclical(case):
     _assert_metadata(actual, case)
 
 
+CYCLICAL_FREE_INPUTS = {
+    "month_positions": lambda: mt.month_of_year([1, 3, 12]),
+    "month_invalid": lambda: mt.month_of_year([0, 13, 3, None]),
+    "day_of_month_invalid": lambda: mt.day_of_month([1, 31, 32]),
+    "time_of_day_positions": lambda: mt.time_of_day([0, 3600, 86399]),
+    "week_of_year_positions": lambda: mt.week_of_year([1, 3, 53, 54]),
+    "month_continuous": lambda: mt.month_of_year(3.4, discrete=False),
+    "month_shift_wrap": lambda: mt.month_of_year([11, 12, 1]) + 1,
+    "month_sub_wrap": lambda: mt.month_of_year([1, 2]) - 1,
+    "month_shift_duration": lambda: mt.month_of_year([11, 12, 1])
+    + mt.months(2),
+    "month_difference": lambda: mt.month_of_year([3, 1])
+    - mt.month_of_year(1),
+    "day_difference": lambda: mt.day_of_month([31, 1])
+    - mt.day_of_month(1),
+}
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["cyclical_free"], ids=lambda c: c["name"]
+)
+def test_cyclical_free(case):
+    actual = CYCLICAL_FREE_INPUTS[case["name"]]()
+    assert actual.kind == case["kind"]
+    _assert_values(actual.as_numeric(), _expected_values(case))
+    _assert_formatted(actual.format(), case["formatted"])
+    _assert_metadata(actual, case)
+
+
+CYCLICAL_FREE_COMPARISON_INPUTS = {
+    "free_eq": lambda: (
+        mt.month_of_year([11, 12, 1]) == mt.month_of_year([2, 3, 4])
+    ),
+    "free_ne": lambda: (
+        mt.month_of_year([11, 12, 1]) != mt.month_of_year([2, 3, 4])
+    ),
+    "free_lt": lambda: (
+        mt.month_of_year([11, 12, 1]) < mt.month_of_year([2, 3, 4])
+    ),
+    "free_le": lambda: (
+        mt.month_of_year([11, 12, 1]) <= mt.month_of_year([2, 3, 4])
+    ),
+    "free_gt": lambda: (
+        mt.month_of_year([11, 12, 1]) > mt.month_of_year([2, 3, 4])
+    ),
+    "free_ge": lambda: (
+        mt.month_of_year([11, 12, 1]) >= mt.month_of_year([2, 3, 4])
+    ),
+    "free_vs_located_eq": lambda: (
+        mt.month_of_year(3) == mt.month_of_year(dt.date(2024, 3, 15))
+    ),
+    "free_vs_located_lt": lambda: (
+        mt.month_of_year(4) < mt.month_of_year(dt.date(2024, 3, 15))
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["cyclical_free_comparisons"], ids=lambda c: c["name"]
+)
+def test_cyclical_free_comparisons(case):
+    actual = np.asarray(CYCLICAL_FREE_COMPARISON_INPUTS[case["name"]]())
+    assert actual.tolist() == _listify(case["result"])
+
+
+CYCLICAL_FREE_ORDERING_INPUTS = {
+    "months": lambda: mt.month_of_year([11, 12, 1]),
+    "days_of_week": lambda: mt.day_of_week([6, 1, 3]),
+}
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["cyclical_free_ordering"], ids=lambda c: c["name"]
+)
+def test_cyclical_free_ordering(case):
+    x = CYCLICAL_FREE_ORDERING_INPUTS[case["name"]]()
+    _assert_formatted(x.format(), case["formatted"])
+    assert x.argsort().tolist() == [
+        int(v) - 1 for v in _listify(case["order"])
+    ]
+    _assert_formatted(x.sort().format(), case["sorted"])
+    _assert_formatted(x.sort(decreasing=True).format(), case["decreasing"])
+    assert x.min().format() == case["min"]
+    assert x.max().format() == case["max"]
+
+
+def _invalid_strategy_input(base, strategy):
+    if base == "date":
+        x, by = mt.date("2021-01-31"), mt.months(1)
+    elif base == "date_continuous":
+        x = mt.date(
+            dt.datetime(2021, 1, 31, 12), discrete=False
+        )
+        by = mt.months(1)
+    elif base == "datetime":
+        x, by = mt.datetime("2021-01-31 08:00:00"), mt.months(1)
+    elif base == "datetime_gap":
+        x = mt.datetime("2024-03-09 02:30:00", tz="America/New_York")
+        by = mt.days(1)
+    elif base == "hour_gap":
+        x = mt.linear_time(
+            mt.datetime("2024-03-09 02:00:00", tz="America/New_York"),
+            mt.cal_gregorian.hour(1, tz="America/New_York"),
+        )
+        by = mt.days(1)
+    else:
+        raise AssertionError(base)
+    return mt.time_shift(x, by, on_invalid=strategy)
+
+
+@pytest.mark.parametrize(
+    "case", FIXTURES["invalid_strategies"], ids=lambda c: c["name"]
+)
+def test_invalid_strategies(case):
+    prefix, strategy = case["name"].rsplit("_", 1)
+    if strategy == "reject":
+        with pytest.warns(UserWarning, match="replaced with `NA`"):
+            actual = _invalid_strategy_input(prefix, strategy)
+    else:
+        actual = _invalid_strategy_input(prefix, strategy)
+    _assert_values(actual.values, _expected_values(case))
+    _assert_formatted(actual.format(), case["formatted"])
+    _assert_metadata(actual, case)
+
+
+def test_cyclical_free_api_and_errors():
+    x = mt.month_of_year([11, 12, 1])
+    y = mt.month_of_year([2, 3, 4])
+    assert (x + mt.months(2)).format() == ["Jan", "Feb", "Mar"]
+    assert (x - y).format() == ["9 months", "9 months", "-3 months"]
+    assert mt.month_of_year(3).format(
+        "{cyc(month,year,label=TRUE,abbreviate=TRUE)}"
+    ) == ["Mar"]
+    assert mt.month_of_year(3.4, discrete=False).format(
+        "{frac(.time)}"
+    ) == ["40.0%"]
+    assert mt.time_of_day(3723).format(
+        "{cyc(hour,day)}:{cyc(minute,hour)}:{cyc(second,minute)}"
+    ) == ["01:02:03"]
+    assert (
+        mt.time_compose(
+            mt.yearmonth("2024-02"), mt.day_of_month(28)
+        ).format()
+        == ["2024-02-28"]
+    )
+    with pytest.raises(ValueError, match="varies"):
+        mt.day_of_month(28) + 1
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.month_of_year(1) + mt.days(1)
+    with pytest.raises(ValueError, match="temporally indeterminate"):
+        mt.month_of_year(1) + mt.years(1)
+    with pytest.raises(ValueError, match="differing cycles"):
+        mt.month_of_year(3) - mt.cyclical_time(
+            3, mt.cal_gregorian.month(1), mt.cal_gregorian.quarter(1)
+        )
+    with pytest.raises(TypeError, match="free cyclical"):
+        mt.day_of_month(1) - mt.date("2024-01-01")
+    with pytest.raises(TypeError, match="free cyclical"):
+        mt.date("2024-01-01") - mt.day_of_month(1)
+    with pytest.raises(TypeError):
+        -mt.month_of_year(3)
+    with pytest.raises(TypeError):
+        mt.month_of_year(3) * 2
+    with pytest.raises(ValueError, match="on_invalid"):
+        mt.time_shift(
+            mt.date("2021-01-31"), mt.months(1), on_invalid="bogus"
+        )
+    with pytest.raises(ValueError, match="did not exist"):
+        mt.time_shift(
+            mt.date("2021-01-31"), mt.months(1), on_invalid="error"
+        )
+    gap = mt.datetime("2025-10-05 03:30:00", tz="Australia/Melbourne")
+    day_part = mt.time_components(
+        mt.date("2025-10-05", tz="Australia/Melbourne"),
+        d=mt.lin("day"),
+    )["d"]
+    cal = mt.cal_gregorian
+    mel = "Australia/Melbourne"
+    hu = mt.Unit("hour", 1, cal, mel)
+    du = mt.Unit("day", 1, cal, mel)
+    mu = mt.Unit("minute", 1, cal, mel)
+    with pytest.warns(UserWarning, match="did not exist"):
+        composed = mt.time_compose(
+            day_part,
+            mt.cyc(hu, du, 3),
+            mt.cyc(mu, hu, 31),
+            on_invalid="reject",
+        )
+    assert composed.format() == ["NA"]
+
+
 def _duration_months_3(data, **kwargs):
     return mt.duration(data, mt.cal_gregorian.month(3), **kwargs)
 
@@ -994,8 +1185,10 @@ def test_missing_comparison_policy():
     assert (values != values).tolist() == [False, False, False]
     assert (values < values).tolist() == [False, False, False]
     assert (values <= values).tolist() == [True, False, True]
-    assert values.min().format() == "2024 Jan"
-    assert values.min(skipna=False).format() == "NA"
+    assert values.min().format() == "NA"
+    assert values.min(skipna=True).format() == "2024 Jan"
+    assert values.max().format() == "NA"
+    assert values.max(skipna=True).format() == "2024"
 
 
 def test_time_vector_comparison_uses_intervals():
@@ -1082,10 +1275,10 @@ def test_time_vector_ordering_missing_values():
         values.sort(na_position="last").format(),
         ["2024 Jan", "2024 Feb", "NA"],
     )
-    assert values.min().format() == "2024 Jan"
-    assert values.max().format() == "2024 Feb"
-    assert values.min(skipna=False).format() == "NA"
-    assert values.max(skipna=False).format() == "NA"
+    assert values.min().format() == "NA"
+    assert values.max().format() == "NA"
+    assert values.min(skipna=True).format() == "2024 Jan"
+    assert values.max(skipna=True).format() == "2024 Feb"
 
 
 def test_time_vector_reductions_on_empty_vector():
@@ -1104,6 +1297,15 @@ def test_mixtime_reductions_on_empty_container():
 
 
 PREDICATE_INPUTS = {
+    "cyclical_free_month": lambda: mt.time_is_cyclical_free(
+        mt.month_of_year(3)
+    ),
+    "cyclical_free_located_month": lambda: mt.time_is_cyclical_free(
+        mt.month_of_year(dt.date(2024, 3, 15))
+    ),
+    "cyclical_month_not_free": lambda: mt.time_is_cyclical(
+        mt.month_of_year(3)
+    ),
     "linear_yearmonth": lambda: mt.time_is_linear(
         mt.yearmonth(["2024-01-15", "2024-02-29"])
     ),

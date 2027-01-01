@@ -39,7 +39,11 @@ out <- list(
   metadata = list(),
   timezones = list(),
   transitions = list(),
-  timezone_formats = list()
+  timezone_formats = list(),
+  cyclical_free = list(),
+  cyclical_free_comparisons = list(),
+  cyclical_free_ordering = list(),
+  invalid_strategies = list()
 )
 
 chronon_info <- function(x) {
@@ -277,6 +281,25 @@ add_format_case <- function(name, x, format) {
     name = name,
     format = format,
     formatted = as.character(format(x, format = format))
+  )
+}
+
+add_free_comparison <- function(name, value) {
+  out$cyclical_free_comparisons[[length(out$cyclical_free_comparisons) + 1L]] <<- list(
+    name = name,
+    result = as.logical(value)
+  )
+}
+
+add_free_ordering <- function(name, x) {
+  out$cyclical_free_ordering[[length(out$cyclical_free_ordering) + 1L]] <<- list(
+    name = name,
+    formatted = as.character(format(x)),
+    order = as.integer(order(x)),
+    sorted = as.character(format(sort(x))),
+    decreasing = as.character(format(sort(x, decreasing = TRUE))),
+    min = as.character(format(min(x))),
+    max = as.character(format(max(x)))
   )
 }
 
@@ -822,6 +845,12 @@ add_predicate("cyclical_month_of_year", time_is_cyclical(month_of_year(pd)))
 add_predicate("duration_months", time_is_duration(months(c(1, 2))))
 add_predicate("duration_yearmonth", time_is_duration(yearmonth(pd)))
 
+add_predicate("cyclical_free_month",
+              time_is_cyclical_free(month_of_year(3)))
+add_predicate("cyclical_free_located_month",
+              time_is_cyclical_free(month_of_year(as.Date("2024-03-15"))))
+add_predicate("cyclical_month_not_free",
+              time_is_cyclical(month_of_year(3)))
 add_predicate("determinate_year_month",
               time_is_determinate_at(year(2020L), cal_gregorian$month(1L)))
 add_predicate("determinate_continuous_year_month",
@@ -1061,6 +1090,86 @@ add_format_case(
   zdate,
   "{lin(year)}-{cyc(month,year,label=TRUE,abbreviate=TRUE)}-{cyc(day,month)} {tz(.time)}"
 )
+
+# Underspecified (free) cyclical time
+add_case("cyclical_free", "month_positions",
+         month_of_year(c(1, 3, 12)), "cyclical_free")
+add_case("cyclical_free", "month_invalid",
+         month_of_year(c(0, 13, 3, NA)), "cyclical_free")
+add_case("cyclical_free", "day_of_month_invalid",
+         day_of_month(c(1, 31, 32)), "cyclical_free")
+add_case("cyclical_free", "time_of_day_positions",
+         time_of_day(c(0, 3600, 86399)), "cyclical_free")
+add_case("cyclical_free", "week_of_year_positions",
+         week_of_year(c(1, 3, 53, 54)), "cyclical_free")
+add_case("cyclical_free", "month_continuous",
+         month_of_year(3.4, discrete = FALSE), "cyclical_free")
+add_case("cyclical_free", "month_shift_wrap",
+         month_of_year(c(11, 12, 1)) + 1, "cyclical_free")
+add_case("cyclical_free", "month_sub_wrap",
+         month_of_year(c(1, 2)) - 1, "cyclical_free")
+add_case("cyclical_free", "month_shift_duration",
+         month_of_year(c(11, 12, 1)) + months(2), "cyclical_free")
+add_case("cyclical_free", "month_difference",
+         month_of_year(c(3, 1)) - month_of_year(1), "duration")
+add_case("cyclical_free", "day_difference",
+         day_of_month(c(31, 1)) - day_of_month(1), "duration")
+
+xf <- month_of_year(c(11, 12, 1))
+yf <- month_of_year(c(2, 3, 4))
+add_free_comparison("free_eq", xf == yf)
+add_free_comparison("free_ne", xf != yf)
+add_free_comparison("free_lt", xf < yf)
+add_free_comparison("free_le", xf <= yf)
+add_free_comparison("free_gt", xf > yf)
+add_free_comparison("free_ge", xf >= yf)
+add_free_comparison(
+  "free_vs_located_eq",
+  month_of_year(3) == month_of_year(as.Date("2024-03-15"))
+)
+add_free_comparison(
+  "free_vs_located_lt",
+  month_of_year(4) < month_of_year(as.Date("2024-03-15"))
+)
+add_free_ordering("months", month_of_year(c(11, 12, 1)))
+add_free_ordering("days_of_week", day_of_week(c(6, 1, 3)))
+
+# on_invalid shift strategies
+invalid_strategies <- list(
+  list("date", date("2021-01-31"), months(1L)),
+  list(
+    "date_continuous",
+    date(as.POSIXct("2021-01-31 12:00:00", tz = "UTC"), discrete = FALSE),
+    months(1L)
+  ),
+  list("datetime", datetime("2021-01-31 08:00:00"), months(1L)),
+  list(
+    "datetime_gap",
+    datetime("2024-03-09 02:30:00", tz = "America/New_York"),
+    days(1L)
+  ),
+  list(
+    "hour_gap",
+    mixtime(datetime("2024-03-09 02:00:00", tz = "America/New_York"),
+            chronon = cal_gregorian$hour(1L, tz = "America/New_York"),
+            discrete = TRUE),
+    days(1L)
+  )
+)
+for (entry in invalid_strategies) {
+  base <- entry[[1L]]
+  x_in <- entry[[2L]]
+  by_in <- entry[[3L]]
+  for (strategy in c("clamp", "previous", "next", "overflow", "reject")) {
+    name <- paste(base, strategy, sep = "_")
+    result <- if (strategy == "reject") {
+      suppressWarnings(time_shift(x_in, by_in, on_invalid = strategy))
+    } else {
+      time_shift(x_in, by_in, on_invalid = strategy)
+    }
+    add_case("invalid_strategies", name, result, "linear")
+  }
+}
 
 # -- utility and chronon-bound cases -------------------------------------
 add_circsum("basic", c(1, 2, 3, 4), 2, 2)

@@ -343,7 +343,7 @@ class TimeVector:
         )
         return self._new(np.asarray(self.values)[order])
 
-    def _extreme(self, which: str, *, skipna: bool = True) -> Any:
+    def _extreme(self, which: str, *, skipna: bool = False) -> Any:
         from .scalar import TimeScalar
 
         values = np.asarray(self.values, dtype=np.float64)
@@ -357,21 +357,21 @@ class TimeVector:
         index = order[0] if which == "min" else order[-1]
         return TimeScalar.from_vector(self, values[index])
 
-    def min(self, *, skipna: bool = True) -> Any:
+    def min(self, *, skipna: bool = False) -> Any:
         """Return the earliest value as a :class:`~mixtime.scalar.TimeScalar`.
 
-        Missing values are skipped unless ``skipna=False``. Cyclical time
-        orders by position within its cycle, matching R's ``order()`` and
-        ``Summary`` methods, and returns the actual stored element.
+        Missing values propagate unless ``skipna=True``, matching R's
+        ``min(..., na.rm = FALSE)`` default. Cyclical time orders by position
+        within its cycle and returns the actual stored element.
         """
         return self._extreme("min", skipna=skipna)
 
-    def max(self, *, skipna: bool = True) -> Any:
+    def max(self, *, skipna: bool = False) -> Any:
         """Return the latest value as a :class:`~mixtime.scalar.TimeScalar`.
 
-        Missing values are skipped unless ``skipna=False``. Cyclical time
-        orders by position within its cycle, matching R's ``order()`` and
-        ``Summary`` methods, and returns the actual stored element.
+        Missing values propagate unless ``skipna=True``, matching R's
+        ``max(..., na.rm = FALSE)`` default. Cyclical time orders by position
+        within its cycle and returns the actual stored element.
         """
         return self._extreme("max", skipna=skipna)
 
@@ -496,11 +496,7 @@ class TimeVector:
                     discrete=False,
                     calendar=self.calendar,
                 )
-            shifted = self._calendar_shift_values(other, 1)
-            if shifted is not None:
-                return self._new(_coerce_values(shifted, self.discrete))
-            values = self._shift_with_duration(other, 1)
-            return self._new(values)
+            return self._shift_duration(other, 1, "clamp")
         if isinstance(self, Duration) and isinstance(other, TimeVector):
             return other + self
         if isinstance(self, Duration) and np.isscalar(other):
@@ -552,12 +548,12 @@ class TimeVector:
                 calendar=self.calendar,
             )
         if isinstance(other, Duration) and not isinstance(self, Duration):
-            shifted = self._calendar_shift_values(other, -1)
-            if shifted is not None:
-                return self._new(_coerce_values(shifted, self.discrete))
-            values = self._shift_with_duration(other, -1)
-            return self._new(values)
+            return self._shift_duration(other, -1, "clamp")
         if isinstance(self, TimeVector) and isinstance(other, TimeVector) and not isinstance(self, Duration):
+            if isinstance(other, CyclicalFree):
+                raise TypeError(
+                    "Cannot subtract a free cyclical position from a time point"
+                )
             if self.calendar is not other.calendar:
                 raise ValueError("Cannot subtract time vectors from different calendars")
             if not granules_identical(
@@ -620,7 +616,27 @@ class TimeVector:
             )
         return NotImplemented
 
-    def _shift_with_duration(self, other: "Duration", sign: int) -> np.ndarray:
+    def _shift_duration(
+        self,
+        other: "Duration",
+        sign: int,
+        on_invalid: str = "clamp",
+    ) -> "TimeVector":
+        """Shift by ``other`` using R's ``on_invalid`` strategies."""
+        _check_on_invalid(on_invalid)
+        shifted = self._calendar_shift_values(other, sign, on_invalid)
+        if shifted is not None:
+            values, invalid = shifted
+        else:
+            values, invalid = self._shift_with_duration(
+                other, sign, on_invalid
+            )
+        _signal_invalid(invalid, on_invalid)
+        return self._new(_coerce_values(values, self.discrete))
+
+    def _shift_with_duration(
+        self, other: "Duration", sign: int, on_invalid: str = "clamp"
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Context-aware duration shift following R's ``chronon_shift()``."""
         # Validate the duration for this chronon/discreteness before shifting.
         if self.discrete:
@@ -728,6 +744,7 @@ class TimeVector:
             and fixed is not None
             and fixed < 86_400.0
         )
+        invalid = np.zeros(count, dtype=bool)
         if exact:
             seconds = np.asarray(
                 to_utc(base_unit, base_x, self.calendar), dtype=float
@@ -749,13 +766,16 @@ class TimeVector:
                 base_unit.timezone,
             )
             if _shift_needs_clamping(base_unit, unit_ctx):
-                local = _local_shift_clamped(
+                local, day_invalid = _local_shift_clamped(
                     local,
                     base_unit,
                     unit_ctx,
                     amounts,
                     self.calendar,
+                    discrete=self.discrete,
+                    on_invalid=on_invalid,
                 )
+                invalid |= day_invalid
             else:
                 at = np.asarray(
                     convert_graph(
@@ -777,14 +797,15 @@ class TimeVector:
                     ),
                     dtype=float,
                 )
-            resolved, _ = from_local(
+            resolved, gap_invalid = from_local(
                 base_unit,
                 local,
                 self.calendar,
                 discrete=self.discrete,
-                on_invalid="clamp",
+                on_invalid=on_invalid,
             )
             shifted = np.asarray(resolved, dtype=float)
+            invalid |= np.asarray(gap_invalid, dtype=bool)
 
         if base_unit is not ctx_unit:
             shifted = np.asarray(
@@ -809,7 +830,7 @@ class TimeVector:
         )
         if self.discrete:
             out = np.asarray(round_ulp(out), dtype=float)
-        return _coerce_values(out, self.discrete)
+        return _coerce_values(out, self.discrete), invalid
 
     def _duration_values_in_chronon(self, other: "Duration") -> np.ndarray:
         _check_duration_shift(self.chronon, other.chronon, self.discrete)
@@ -826,8 +847,8 @@ class TimeVector:
         return values
 
     def _calendar_shift_values(
-        self, other: "Duration", sign: int
-    ) -> np.ndarray | None:
+        self, other: "Duration", sign: int, on_invalid: str = "clamp"
+    ) -> tuple[np.ndarray, np.ndarray] | None:
         """Shift dates and datetimes with calendar-field arithmetic.
 
         Day-or-longer durations keep the local wall-clock reading for
@@ -842,10 +863,21 @@ class TimeVector:
             return None
         time_name = self.chronon.name
         if time_name == "day":
-            return _shift_date_values(self.values, other, sign, self.discrete)
+            return _shift_date_values(
+                self.values,
+                other,
+                sign,
+                self.discrete,
+                on_invalid=on_invalid,
+            )
         if time_name == "second":
             return _shift_datetime_values(
-                self.values, other, sign, self.timezone
+                self.values,
+                other,
+                sign,
+                self.timezone,
+                discrete=self.discrete,
+                on_invalid=on_invalid,
             )
         return None
 
@@ -937,6 +969,22 @@ class TimeVector:
             raise TypeError(f"Cannot compare TimeVector with {type(other)!r}")
         if isinstance(self, Duration) != isinstance(other, Duration):
             raise TypeError("Cannot compare a duration with a time point")
+        if self.kind == "cyclical_free" or other.kind == "cyclical_free":
+            if op == "!=":
+                return np.logical_not(self._compare(other, "=="))
+            self_missing = self.isna()
+            other_missing = other.isna()
+            missing = self_missing | other_missing
+            result = np.asarray(
+                _free_vector_relation(self, other, op), dtype=bool
+            )
+            if op == "==":
+                return np.where(
+                    self_missing & other_missing,
+                    True,
+                    np.where(missing, False, result),
+                )
+            return np.where(missing, False, result)
         if self.kind != other.kind:
             raise TypeError(
                 f"Cannot compare {self.kind} time with {other.kind} time"
@@ -1240,6 +1288,128 @@ class CyclicalTime(TimeVector):
         super().__init__(values, chronon, cycle=cycle, **kwargs)
 
 
+class CyclicalFree(TimeVector):
+    """A position within a repeating cycle with no enclosing cycle.
+
+    Underspecified cyclical time (R's ``mt_cyclical_free``), created from bare
+    numeric positions such as ``month_of_year(3)``. Values store the raw
+    0-based within-cycle offset; ``as_numeric()`` adds the label start so it
+    reads back the way the constructor accepts positions. A free value has no
+    enclosing cycle, so only operations that do not need one are defined.
+    """
+
+    kind = "cyclical_free"
+
+    def __init__(
+        self,
+        values: Any,
+        chronon: Unit,
+        cycle: Unit,
+        **kwargs: Any,
+    ) -> None:
+        kwargs.pop("timezone", None)
+        calendar = kwargs.pop("calendar", None)
+        calendar = calendar or chronon.calendar or cycle.calendar or cal_gregorian
+        unit = _normalize_unit(chronon, calendar)
+        cycle_unit = _normalize_unit(cycle, calendar)
+        unit = Unit(unit.name, unit.n, calendar, None)
+        cycle_unit = Unit(cycle_unit.name, cycle_unit.n, calendar, None)
+        super().__init__(
+            values,
+            unit,
+            cycle=cycle_unit,
+            calendar=calendar,
+            timezone=None,
+            **kwargs,
+        )
+
+    def as_numeric(self) -> np.ndarray:
+        values = np.asarray(self.values, dtype=np.float64)
+        return values + _cyclical_label_start(self.chronon, self.cycle)
+
+    def order_values(self) -> np.ndarray:
+        return np.asarray(self.values, dtype=np.float64)
+
+    def format(self, fmt: str | None = None) -> list[str]:
+        if fmt is None:
+            return [self._format_one(value) for value in self.values]
+        return [_format_free_with(value, self, fmt) for value in self.values]
+
+    def _format_one(self, value: Any) -> str:
+        if _is_missing(value):
+            return "NA"
+        if not np.isfinite(float(value)):
+            return "Inf" if float(value) > 0 else "-Inf"
+        return _format_free_label(
+            float(value), self.chronon.name, self.cycle.name
+        )
+
+    # -- arithmetic --------------------------------------------------------
+    def __add__(self, other: Any) -> "CyclicalFree":
+        if isinstance(other, Duration):
+            return _free_shift_duration(self, other, 1)
+        if np.isscalar(other) and not isinstance(other, (str, bytes)):
+            return _free_shift_numeric(self, other, 1)
+        raise TypeError(
+            "Only numbers and durations can be added to or subtracted from a "
+            "free cyclical position"
+        )
+
+    def __radd__(self, other: Any) -> "CyclicalFree":
+        if isinstance(other, Duration):
+            return _free_shift_duration(self, other, 1)
+        if np.isscalar(other) and not isinstance(other, (str, bytes)):
+            return _free_shift_numeric(self, other, 1)
+        return NotImplemented
+
+    def __sub__(self, other: Any) -> Any:
+        if isinstance(other, CyclicalFree):
+            return _free_subtract(self, other)
+        if isinstance(other, Duration):
+            return _free_shift_duration(self, other, -1)
+        if np.isscalar(other) and not isinstance(other, (str, bytes)):
+            return _free_shift_numeric(self, other, -1)
+        if isinstance(other, TimeVector):
+            raise TypeError(
+                "Cannot subtract a time point from a free cyclical position; "
+                "which cycle it falls in is unknown"
+            )
+        raise TypeError(
+            "Only numbers and durations can be added to or subtracted from a "
+            "free cyclical position"
+        )
+
+    def __rsub__(self, other: Any) -> Any:
+        raise TypeError(
+            "Can't subtract a free cyclical position from a number, duration, "
+            "or time point"
+        )
+
+    def __mul__(self, other: Any) -> Any:
+        raise TypeError(
+            "A free cyclical position is a position within its cycle, not an "
+            "amount of time"
+        )
+
+    def __rmul__(self, other: Any) -> Any:
+        return self.__mul__(other)
+
+    def __truediv__(self, other: Any) -> Any:
+        raise TypeError(
+            "A free cyclical position is a position within its cycle, not an "
+            "amount of time"
+        )
+
+    def __rtruediv__(self, other: Any) -> Any:
+        return self.__truediv__(other)
+
+    def __neg__(self) -> Any:
+        raise TypeError(
+            "Can't negate a free cyclical position; subtract it from another "
+            "position to get a duration"
+        )
+
+
 class Duration(TimeVector):
     """A vector of elapsed time, stored as counts of ``chronon``.
 
@@ -1529,6 +1699,10 @@ class Mixtime:
                     duration=True,
                     anchored=False,
                 )
+            elif mode == "cyclical_free":
+                converted = _free_scale_values(
+                    values, part.chronon, common, part.calendar
+                )
             else:
                 converted = _convert_time_values(
                     values,
@@ -1582,7 +1756,7 @@ class Mixtime:
             self.argsort(decreasing=decreasing, na_position=na_position)
         )
 
-    def _extreme(self, which: str, *, skipna: bool = True) -> Any:
+    def _extreme(self, which: str, *, skipna: bool = False) -> Any:
         from .scalar import TimeScalar
 
         if len(self) == 0:
@@ -1615,16 +1789,16 @@ class Mixtime:
         # keeps that element's own chronon, cycle, and discreteness.
         return self.scalar(index)
 
-    def min(self, *, skipna: bool = True) -> Any:
+    def min(self, *, skipna: bool = False) -> Any:
         """Return the earliest element as a :class:`~mixtime.scalar.TimeScalar`.
 
         Uses R's mixed ordering proxy and returns the selected element with its
-        own chronon and metadata. Missing values are skipped unless
-        ``skipna=False``.
+        own chronon and metadata. Missing values propagate unless
+        ``skipna=True``, matching R's ``na.rm = FALSE`` default.
         """
         return self._extreme("min", skipna=skipna)
 
-    def max(self, *, skipna: bool = True) -> Any:
+    def max(self, *, skipna: bool = False) -> Any:
         """Return the latest element as a :class:`~mixtime.scalar.TimeScalar`."""
         return self._extreme("max", skipna=skipna)
 
@@ -1755,6 +1929,74 @@ def linear_time(
     )
 
 
+def _is_free_cyclical_input(data: Any) -> bool:
+    if isinstance(data, (TimeVector, Mixtime, Duration)):
+        return False
+    pandas_values = _pandas_sequence(data)
+    if pandas_values is not None:
+        data = pandas_values
+    if isinstance(data, (str, bytes)):
+        return False
+    if _is_temporal(data):
+        return False
+    if _is_missing(data):
+        return True
+    if isinstance(data, (list, tuple, np.ndarray)):
+        items = list(data)
+        if not items:
+            return True
+        for item in items:
+            if _is_missing(item):
+                continue
+            if isinstance(item, (bool, np.bool_)):
+                return False
+            if not isinstance(item, (int, float, np.integer, np.floating)):
+                return False
+        return True
+    if isinstance(data, (bool, np.bool_)):
+        return False
+    return isinstance(data, (int, float, np.integer, np.floating))
+
+
+def _free_cyclical_values(
+    data: Any,
+    unit: Unit,
+    cycle: Unit,
+    calendar: Calendar,
+    *,
+    discrete: bool,
+) -> np.ndarray:
+    pandas_values = _pandas_sequence(data)
+    if pandas_values is not None:
+        data = pandas_values
+    if isinstance(data, (list, tuple, np.ndarray)):
+        items = list(data)
+    else:
+        items = [data]
+    raw: list[float] = []
+    for item in items:
+        if _is_missing(item):
+            raw.append(float("nan"))
+            continue
+        try:
+            number = float(item)
+        except (TypeError, ValueError):
+            raw.append(float("nan"))
+            continue
+        raw.append(number if np.isfinite(number) else float("nan"))
+    values = np.asarray(raw, dtype=np.float64)
+    if discrete:
+        values = np.where(np.isfinite(values), np.rint(values), np.nan)
+    positions = values - _cyclical_label_start(unit, cycle)
+    max_card = _cyclical_max_cardinality(unit, cycle, calendar)
+    if max_card is not None:
+        invalid = np.isfinite(positions) & (
+            (positions < 0) | (positions >= max_card)
+        )
+        positions = np.where(invalid, np.nan, positions)
+    return _coerce_values(positions, discrete)
+
+
 def cyclical_time(
     data: Any,
     chronon: Unit | str,
@@ -1763,14 +2005,31 @@ def cyclical_time(
     discrete: bool | None = None,
     calendar: Calendar = cal_gregorian,
     tz: str | None = None,
-) -> CyclicalTime:
-    """Create a cyclical time vector (a position within a repeating cycle)."""
+) -> CyclicalTime | CyclicalFree:
+    """Create a cyclical time vector (a position within a repeating cycle).
+
+    Numeric input creates underspecified/free cyclical time (R 0.5.2's
+    ``mt_cyclical_free``), with values following the chronon's 1-based or
+    0-based display labelling. Strings, temporal objects and existing time
+    vectors create located cyclical time.
+    """
     calendar = _normalize_calendar(calendar)
     discrete = _infer_discrete(data, discrete)
     unit = _normalize_unit(chronon, calendar, tz=tz)
     unit = _resolve_constructor_unit(unit, data, tz)
     cycle_unit = _normalize_unit(cycle, calendar, tz=tz)
     cycle_unit = inherit_props(cycle_unit, unit)
+    if _is_free_cyclical_input(data):
+        values = _free_cyclical_values(
+            data, unit, cycle_unit, calendar, discrete=discrete
+        )
+        return CyclicalFree(
+            values,
+            unit,
+            cycle_unit,
+            discrete=discrete,
+            calendar=calendar,
+        )
     values = _values_from_data(
         data, unit, discrete=discrete, calendar=calendar, tz=unit.timezone
     )
@@ -2153,6 +2412,336 @@ def _cyclical_label_start(chronon: Unit, cycle: Unit) -> float:
     return 0.0
 
 
+def _cycle_cardinality(unit: Unit, cycle: Unit, calendar: Calendar) -> float | None:
+    """Number of ``unit`` chronons in one ``cycle`` granule, or ``None``.
+
+    Only fixed relationships are accepted; values with variable cardinality
+    (such as days in a month) are not fixed cycle lengths.
+    """
+    if unit.name == cycle.name:
+        return float(cycle.n) / float(unit.n)
+    try:
+        value = calendar.convert(
+            np.asarray([1.0]),
+            cycle,
+            unit,
+            discrete=False,
+            duration=True,
+            anchored=False,
+        )[0]
+    except (ValueError, NotImplementedError, TypeError):
+        return None
+    value = float(value)
+    if not np.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def _cyclical_max_cardinality(
+    unit: Unit, cycle: Unit, calendar: Calendar
+) -> float | None:
+    fixed = _cycle_cardinality(unit, cycle, calendar)
+    if fixed is not None:
+        return fixed
+    return {
+        ("day", "year"): 366.0,
+        ("day", "month"): 31.0,
+        ("week", "year"): 53.0,
+    }.get((unit.name, cycle.name))
+
+
+def _free_cycle_length(x: "CyclicalFree") -> float | None:
+    return _cycle_cardinality(x.chronon, x.cycle, x.calendar)
+
+
+def _free_apply_shift(x: "CyclicalFree", shift: Any) -> "CyclicalFree":
+    length = _free_cycle_length(x)
+    if length is None:
+        raise ValueError(
+            f"The number of {x.chronon.name} chronons in one "
+            f"{x.cycle.name} varies, so a free cyclical position cannot be "
+            "shifted until it is located in a specific cycle"
+        )
+    values = np.asarray(x.values, dtype=np.float64)
+    offset = np.asarray(shift, dtype=np.float64)
+    if offset.ndim == 0:
+        offset = offset.reshape(1)
+    if offset.size not in (1, values.size):
+        if values.size == 1:
+            values = np.broadcast_to(values, offset.shape).copy()
+        else:
+            raise ValueError(
+                "shift length must be 1 or match the free cyclical vector length"
+            )
+    values, offset = np.broadcast_arrays(values, offset)
+    result = np.mod(values + offset, length)
+    result = np.where(np.isnan(values) | np.isnan(offset), np.nan, result)
+    if x.discrete:
+        integral = np.isfinite(result) & (result == np.round(result))
+        out_discrete = bool(np.all(integral | np.isnan(result)))
+        if out_discrete:
+            result = _coerce_values(np.round(result), True)
+        else:
+            out_discrete = False
+            result = result.astype(np.float64)
+    else:
+        out_discrete = False
+        result = result.astype(np.float64)
+    return CyclicalFree(
+        result,
+        x.chronon,
+        x.cycle,
+        discrete=out_discrete,
+        calendar=x.calendar,
+    )
+
+
+def _free_shift_numeric(
+    x: "CyclicalFree", amount: Any, sign: int
+) -> "CyclicalFree":
+    values = np.asarray(amount, dtype=np.float64)
+    if values.ndim == 0:
+        values = values.reshape(1)
+    return _free_apply_shift(x, sign * values)
+
+
+def _free_shift_duration(
+    x: "CyclicalFree", other: "Duration", sign: int
+) -> "CyclicalFree":
+    by_unit = Unit(
+        other.chronon.name,
+        other.chronon.n,
+        other.chronon.calendar or x.calendar,
+        None,
+    )
+    per = _cycle_cardinality(x.chronon, by_unit, x.calendar)
+    if per is None:
+        raise ValueError(
+            f"Can't shift a free {x.chronon.name}-of-{x.cycle.name} by "
+            f"{other.chronon.name}: the result is temporally indeterminate"
+        )
+    length = _free_cycle_length(x)
+    if length is not None and per >= length:
+        raise ValueError(
+            f"Can't shift a free {x.chronon.name}-of-{x.cycle.name} by "
+            f"a whole {x.cycle.name} or more: the result is temporally "
+            "indeterminate"
+        )
+    amounts = np.asarray(other.values, dtype=np.float64) * per
+    whole = np.abs(amounts - np.round(amounts)) < np.sqrt(
+        np.finfo(np.float64).eps
+    )
+    if not np.all(whole | np.isnan(amounts)):
+        raise ValueError(
+            f"Can't shift a free {x.chronon.name}-of-{x.cycle.name} by a "
+            "fractional number of its chronons: the result is temporally "
+            "indeterminate"
+        )
+    return _free_apply_shift(x, sign * np.round(amounts))
+
+
+def _free_scale_values(
+    values: Any,
+    from_unit: Unit,
+    common: Unit,
+    calendar: Calendar,
+) -> np.ndarray:
+    arr = np.asarray(values, dtype=np.float64)
+    if from_unit.name == common.name and float(from_unit.n) == float(common.n):
+        return arr
+    factor = _cycle_cardinality(common, from_unit, calendar)
+    if factor is None:
+        raise ValueError(
+            f"Cannot compare free cyclical values of {from_unit!r} and "
+            f"{common!r}; their relationship is variable"
+        )
+    return arr * factor
+
+
+def _free_subtract(left: "CyclicalFree", right: "CyclicalFree") -> "Duration":
+    cycle = _common_cycle([left, right])
+    if cycle is None:
+        raise ValueError("Can't compare cyclical time of differing cycles.")
+    common = _comparison_unit(left.chronon, right.chronon)
+    x = _free_scale_values(
+        left.values, left.chronon, common, left.calendar
+    )
+    y = _free_scale_values(
+        right.values, right.chronon, common, right.calendar
+    )
+    result = x - y
+    out_discrete = bool(
+        left.discrete
+        and right.discrete
+        and np.all(np.isnan(result) | (result == np.round(result)))
+    )
+    if out_discrete:
+        result = np.where(np.isnan(result), np.nan, np.round(result))
+    return Duration(
+        _coerce_values(result, out_discrete),
+        common,
+        discrete=out_discrete,
+        calendar=left.calendar,
+    )
+
+
+def _free_relation(op: str, left: Any, right: Any) -> np.ndarray:
+    left = np.asarray(left, dtype=np.float64)
+    right = np.asarray(right, dtype=np.float64)
+    if op == "==":
+        return left == right
+    if op == "!=":
+        return left != right
+    if op == "<":
+        return left < right
+    if op == "<=":
+        return left <= right
+    if op == ">":
+        return left > right
+    if op == ">=":
+        return left >= right
+    raise ValueError(f"unknown comparison operator {op!r}")
+
+
+def _free_vector_relation(
+    left: TimeVector, right: TimeVector, op: str
+) -> np.ndarray:
+    left_free = isinstance(left, CyclicalFree)
+    right_free = isinstance(right, CyclicalFree)
+    if left_free and right_free:
+        cycle = _common_cycle([left, right])
+        assert cycle is not None
+        common = _comparison_unit(left.chronon, right.chronon)
+        x = _free_scale_values(
+            left.values, left.chronon, common, left.calendar
+        )
+        y = _free_scale_values(
+            right.values, right.chronon, common, right.calendar
+        )
+        return _free_relation(op, x, y)
+    if left_free and isinstance(right, CyclicalTime):
+        cycle = _common_cycle([left, right])
+        assert cycle is not None
+        common = _comparison_unit(left.chronon, right.chronon)
+        x = _free_scale_values(
+            left.values, left.chronon, common, left.calendar
+        )
+        converted = _convert_time_values(
+            right.values,
+            right.chronon,
+            common,
+            right.calendar,
+            discrete=right.discrete,
+        )
+        y = _cyclical_positions(
+            converted,
+            common,
+            cycle,
+            right.calendar,
+            common.timezone,
+            continuous=not right.discrete,
+        )
+        return _free_relation(op, x, y)
+    if isinstance(left, CyclicalTime) and right_free:
+        cycle = _common_cycle([left, right])
+        assert cycle is not None
+        common = _comparison_unit(left.chronon, right.chronon)
+        converted = _convert_time_values(
+            left.values,
+            left.chronon,
+            common,
+            left.calendar,
+            discrete=left.discrete,
+        )
+        x = _cyclical_positions(
+            converted,
+            common,
+            cycle,
+            left.calendar,
+            common.timezone,
+            continuous=not left.discrete,
+        )
+        y = _free_scale_values(
+            right.values, right.chronon, common, right.calendar
+        )
+        return _free_relation(op, x, y)
+    raise TypeError(
+        "Cannot compare underspecified cyclical time with linear time or a "
+        "duration"
+    )
+
+
+def _free_scalar_relation(
+    left: Any, right: Any, op: str
+) -> bool:
+    left_free = left.kind == "cyclical_free"
+    right_free = right.kind == "cyclical_free"
+    if left_free and right_free:
+        cycle = _common_cycle([left, right])
+        if cycle is None:
+            raise ValueError("Can't compare cyclical time of differing cycles.")
+        common = _comparison_unit(left.chronon, right.chronon)
+        x = _free_scale_values(
+            np.asarray([left.value]), left.chronon, common, left.calendar
+        )
+        y = _free_scale_values(
+            np.asarray([right.value]), right.chronon, common, right.calendar
+        )
+        return bool(_free_relation(op, x, y)[0])
+    if left_free and right.kind == "cyclical":
+        cycle = _common_cycle([left, right])
+        if cycle is None:
+            raise ValueError("Can't compare cyclical time of differing cycles.")
+        common = _comparison_unit(left.chronon, right.chronon)
+        x = _free_scale_values(
+            np.asarray([left.value]), left.chronon, common, left.calendar
+        )
+        converted = _convert_time_values(
+            np.asarray([right.value]),
+            right.chronon,
+            common,
+            right.calendar,
+            discrete=right.discrete,
+        )
+        y = _cyclical_positions(
+            converted,
+            common,
+            cycle,
+            right.calendar,
+            common.timezone,
+            continuous=not right.discrete,
+        )
+        return bool(_free_relation(op, x, y)[0])
+    if left.kind == "cyclical" and right_free:
+        cycle = _common_cycle([left, right])
+        if cycle is None:
+            raise ValueError("Can't compare cyclical time of differing cycles.")
+        common = _comparison_unit(left.chronon, right.chronon)
+        converted = _convert_time_values(
+            np.asarray([left.value]),
+            left.chronon,
+            common,
+            left.calendar,
+            discrete=left.discrete,
+        )
+        x = _cyclical_positions(
+            converted,
+            common,
+            cycle,
+            left.calendar,
+            common.timezone,
+            continuous=not left.discrete,
+        )
+        y = _free_scale_values(
+            np.asarray([right.value]), right.chronon, common, right.calendar
+        )
+        return bool(_free_relation(op, x, y)[0])
+    raise TypeError(
+        "Cannot compare underspecified cyclical time with linear time or a "
+        "duration"
+    )
+
+
 def _cyclical_positions(
     values: Any,
     chronon: Unit,
@@ -2235,7 +2824,7 @@ def _common_cycle(parts: Iterable[Any]) -> Unit | None:
     """
     cycle: Unit | None = None
     for part in parts:
-        if getattr(part, "kind", None) != "cyclical":
+        if getattr(part, "kind", None) not in {"cyclical", "cyclical_free"}:
             continue
         current = getattr(part, "cycle", None)
         if current is None:
@@ -2359,6 +2948,8 @@ def _compare_scalars(left: Any, right: Any, op: str) -> bool:
         return not _compare_scalars(left, right, "==")
     if left.isna() or right.isna():
         return op == "==" and left.isna() and right.isna()
+    if left.kind == "cyclical_free" or right.kind == "cyclical_free":
+        return _free_scalar_relation(left, right, op)
     if left.kind != right.kind:
         raise TypeError(
             "Cannot compare a duration with a time point"
@@ -2527,6 +3118,51 @@ def _check_discrete_shift(
         raise ValueError(
             f"Cannot shift {time_unit!r} time points by {duration_unit!r}; "
             "the result is temporally indeterminate"
+        )
+
+
+_ON_INVALID_STRATEGIES = (
+    "clamp",
+    "previous",
+    "next",
+    "overflow",
+    "reject",
+    "error",
+)
+
+
+def _check_on_invalid(on_invalid: str) -> None:
+    if on_invalid not in _ON_INVALID_STRATEGIES:
+        raise ValueError(
+            "on_invalid must be one of 'clamp', 'previous', 'next', "
+            "'overflow', 'reject', or 'error'."
+        )
+
+
+def _signal_invalid(invalid: Any, on_invalid: str) -> None:
+    mask = np.asarray(invalid, dtype=bool)
+    count = int(np.sum(mask))
+    if count == 0:
+        return
+    positions = (np.flatnonzero(mask) + 1).tolist()
+    if on_invalid == "error":
+        raise ValueError(
+            f"{count} time point"
+            f"{'s' if count != 1 else ''} did not exist in the target "
+            f"granule, at position{'s' if count != 1 else ''} "
+            + ", ".join(str(p) for p in positions)
+            + ". Set on_invalid to 'clamp', 'previous', 'next', or "
+            "'overflow' to resolve them to valid time points instead."
+        )
+    if on_invalid == "reject":
+        warnings.warn(
+            f"{count} time point{'s' if count != 1 else ''} did not exist in "
+            f"the target granule and {'was' if count == 1 else 'were'} "
+            "replaced with `NA`. Set on_invalid to 'clamp', 'previous', "
+            "'next', or 'overflow' to resolve them to valid time points "
+            "instead.",
+            UserWarning,
+            stacklevel=3,
         )
 
 
@@ -3202,6 +3838,169 @@ def _tz_suffix(value: Any, vector: "TimeVector") -> str:
     return f" {abbr}" if abbr else ""
 
 
+def _format_free_label(position: float, chronon: str, cycle: str) -> str:
+    floor_pos = int(np.floor(float(position)))
+    if chronon == "month" and cycle == "year":
+        return _MONTH_ABBR[floor_pos % 12]
+    if chronon == "quarter" and cycle == "year":
+        return f"Q{floor_pos + 1}"
+    if chronon == "day" and cycle == "year":
+        return f"D{floor_pos + 1:02d}"
+    if chronon == "day" and cycle == "month":
+        return f"D{floor_pos + 1:02d}"
+    if chronon == "day" and cycle == "week":
+        return _WEEKDAY_ABBR[floor_pos % 7]
+    if chronon == "week" and cycle == "year":
+        return f"W{floor_pos + 1:02d}"
+    if chronon == "month" and cycle == "quarter":
+        return f"M{floor_pos}"
+    if chronon == "hour" and cycle == "day":
+        return f"h{floor_pos % 24:02d}"
+    if chronon == "minute" and cycle == "hour":
+        return f"m{floor_pos % 60:02d}"
+    if chronon == "minute" and cycle == "day":
+        minutes = floor_pos % 1440
+        hour, minute = divmod(minutes, 60)
+        return f"{hour:02d}:{minute:02d}"
+    if chronon == "second" and cycle == "minute":
+        return f"s{floor_pos % 60:02d}"
+    if chronon == "second" and cycle == "day":
+        seconds = floor_pos % 86_400
+        hour, rem = divmod(seconds, 3600)
+        minute, second = divmod(rem, 60)
+        return f"{hour:02d}:{minute:02d}:{second:02d}"
+    if chronon == "second" and cycle == "hour":
+        seconds = floor_pos % 3600
+        minute, second = divmod(seconds, 60)
+        return f"{minute:02d}:{second:02d}"
+    return str(floor_pos)
+
+
+def _format_free_with(value: Any, vector: "CyclicalFree", fmt: str) -> str:
+    if _is_missing(value):
+        return "NA"
+    if not np.isfinite(float(value)):
+        return "Inf" if float(value) > 0 else "-Inf"
+    if re.search(r"\{lin\(", fmt):
+        raise ValueError(
+            "Can't format underspecified cyclical time with {lin()}. It has "
+            "no enclosing cycle to locate it on the time line, so use "
+            "{cyc()} tokens."
+        )
+    out = fmt
+    raw_value = float(value)
+    out = re.sub(
+        r"\{frac\(\.time[^}]*\)\}",
+        lambda _m: (
+            f"{(round_ulp(raw_value) - np.floor(round_ulp(raw_value))) * 100:.1f}%"
+        ),
+        out,
+    )
+    out = re.sub(r"\{tz\(\.time[^}]*\)\}", "", out)
+    out = re.sub(r"\{loc\(\.time[^}]*\)\}", "", out)
+
+    token_re = re.compile(
+        r"\{cyc\(([\w]+)(?:\([^)]*\))?,\s*([\w]+)(?:\([^)]*\))?(?:,([^}]*))?\)\}"
+    )
+    matches = list(token_re.finditer(out))
+    if matches:
+        specs: list[tuple[Unit, Unit, str]] = []
+        for match in matches:
+            granule_name = match.group(1)
+            cycle_name = match.group(2)
+            attrs = match.group(3) or ""
+            if granule_name not in vector.calendar or cycle_name not in vector.calendar:
+                raise ValueError(
+                    f"Unknown cyclical token {match.group(0)} for free cyclical time"
+                )
+            specs.append(
+                (
+                    vector.calendar.unit(granule_name),
+                    vector.calendar.unit(cycle_name),
+                    attrs,
+                )
+            )
+        values = _free_token_values(raw_value, vector, specs)
+        pieces = []
+        last = 0
+        for match, token_value, spec in zip(matches, values, specs):
+            pieces.append(out[last:match.start()])
+            pieces.append(
+                _free_token_label(
+                    token_value,
+                    spec[0].name,
+                    spec[1].name,
+                    spec[2],
+                    vector.calendar,
+                )
+            )
+            last = match.end()
+        pieces.append(out[last:])
+        out = "".join(pieces)
+    return out
+
+
+def _free_token_values(
+    raw: float, vector: "CyclicalFree", specs: list[tuple[Unit, Unit, str]]
+) -> list[float]:
+    n = len(specs)
+    if n == 0:
+        return []
+    finest = specs[-1][0]
+    scale = _cycle_cardinality(finest, vector.chronon, vector.calendar)
+    if scale is None:
+        scale = 1.0
+    remaining = raw if scale == 1.0 else float(
+        np.floor(round_ulp(raw * scale))
+    )
+    values = [0.0] * n
+    for index in range(n - 1, 0, -1):
+        unit, cycle, _attrs = specs[index]
+        card = _cycle_cardinality(unit, cycle or vector.cycle, vector.calendar)
+        if card is None:
+            card = _cyclical_max_cardinality(
+                unit, cycle or vector.cycle, vector.calendar
+            )
+        if card is None:
+            card = 1.0
+        values[index] = remaining % card
+        remaining = float(np.floor(remaining / card))
+    values[0] = remaining
+    return values
+
+
+def _free_token_label(
+    value: float,
+    chronon: str,
+    cycle: str,
+    attrs: str,
+    calendar: Calendar,
+) -> str:
+    floor_pos = int(np.floor(float(value)))
+    label_true = bool(re.search(r"label\s*=\s*T", attrs))
+    abbreviate = bool(re.search(r"abbreviate\s*=\s*T", attrs))
+    if chronon == "month":
+        month = floor_pos % 12
+        if label_true:
+            return _MONTH_ABBR[month] if abbreviate else _MONTH_FULL[month]
+        return f"{month + 1:02d}"
+    if chronon == "quarter":
+        quarter = floor_pos % 4
+        return f"Q{quarter + 1}" if label_true else f"{quarter + 1:02d}"
+    if chronon == "day" and cycle == "week":
+        day = floor_pos % 7
+        if label_true:
+            return _WEEKDAY_ABBR[day] if abbreviate else _WEEKDAY_FULL[day]
+        return f"{day + 1:02d}"
+    if chronon == "day":
+        return f"{floor_pos + 1:02d}"
+    if chronon == "week":
+        return f"{floor_pos + 1:02d}"
+    if chronon in {"hour", "minute", "second"}:
+        return f"{floor_pos:02d}"
+    return str(floor_pos)
+
+
 def _date_from_day(value: Any) -> _dt.date:
     return _EPOCH_DATE + _dt.timedelta(days=int(np.floor(value)))
 
@@ -3271,14 +4070,32 @@ def _shift_needs_clamping(time_unit: Unit, duration_unit: Unit) -> bool:
     )
 
 
+def _month_window(
+    value: _dt.datetime, months: float
+) -> tuple[int, int, int]:
+    total = value.year * 12 + (value.month - 1) + int(months)
+    year, month_index = divmod(total, 12)
+    month = month_index + 1
+    return year, month, monthrange(year, month)[1]
+
+
+def _next_month_start(year: int, month: int) -> _dt.datetime:
+    total = year * 12 + (month - 1) + 1
+    next_year, next_month_index = divmod(total, 12)
+    return _dt.datetime(next_year, next_month_index + 1, 1)
+
+
 def _local_shift_clamped(
     local: np.ndarray,
     time_unit: Unit,
     duration_unit: Unit,
     amounts: np.ndarray,
     calendar: Calendar,
-) -> np.ndarray:
-    """Calendar-field shift preserving finer fields and clamping invalid days."""
+    *,
+    discrete: bool = True,
+    on_invalid: str = "clamp",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Calendar-field shift preserving finer fields, resolving invalid days."""
     seconds_local = np.asarray(
         convert_graph(
             local, time_unit, calendar.second, calendar, discrete=False
@@ -3286,6 +4103,7 @@ def _local_shift_clamped(
         dtype=float,
     )
     out_seconds = np.full(seconds_local.shape, np.nan, dtype=float)
+    invalid = np.zeros(seconds_local.shape, dtype=bool)
     unit_name = duration_unit.name
     for index, (seconds, amount) in enumerate(zip(seconds_local, amounts)):
         if not np.isfinite(seconds) or not np.isfinite(amount):
@@ -3302,7 +4120,44 @@ def _local_shift_clamped(
                     "must be a whole number of months. Use a whole-month "
                     "duration or a day/week duration."
                 )
-            naive = _add_months_local(naive, months)
+            year, month, last_day = _month_window(naive, months)
+            day_invalid = naive.day > last_day
+            if day_invalid:
+                if on_invalid in {"reject", "error"}:
+                    invalid[index] = True
+                    out_seconds[index] = np.nan
+                    continue
+                if on_invalid != "overflow":
+                    invalid[index] = True
+                if on_invalid == "clamp":
+                    naive = naive.replace(year=year, month=month, day=last_day)
+                elif on_invalid == "overflow":
+                    naive = naive.replace(
+                        year=year, month=month, day=1
+                    ) + _dt.timedelta(days=naive.day - 1)
+                elif on_invalid == "next":
+                    next_start = _next_month_start(year, month)
+                    out_seconds[index] = (
+                        next_start - _dt.datetime(1970, 1, 1)
+                    ).total_seconds()
+                    continue
+                else:  # previous
+                    next_start = _next_month_start(year, month)
+                    next_seconds = (
+                        next_start - _dt.datetime(1970, 1, 1)
+                    ).total_seconds()
+                    if discrete:
+                        fixed = _fixed_seconds_for_unit(time_unit)
+                        if fixed is None:
+                            raise ValueError(
+                                "Cannot resolve previous boundary for this chronon"
+                            )
+                        out_seconds[index] = next_seconds - float(fixed)
+                    else:
+                        out_seconds[index] = next_seconds
+                    continue
+            else:
+                naive = naive.replace(year=year, month=month, day=naive.day)
         elif unit_name in {"day", "week"}:
             factor = 7.0 if unit_name == "week" else 1.0
             naive = naive + _dt.timedelta(days=float(amount) * factor)
@@ -3313,17 +4168,21 @@ def _local_shift_clamped(
                 seconds=float(amount) * float(fixed)
             )
         out_seconds[index] = (
-            naive.replace(tzinfo=_dt.timezone.utc) - _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
+            naive.replace(tzinfo=_dt.timezone.utc)
+            - _dt.datetime(1970, 1, 1, tzinfo=_dt.timezone.utc)
         ).total_seconds()
-    return np.asarray(
-        convert_graph(
-            out_seconds,
-            calendar.second,
-            time_unit,
-            calendar,
-            discrete=False,
+    return (
+        np.asarray(
+            convert_graph(
+                out_seconds,
+                calendar.second,
+                time_unit,
+                calendar,
+                discrete=False,
+            ),
+            dtype=float,
         ),
-        dtype=float,
+        invalid,
     )
 
 
@@ -3380,8 +4239,13 @@ def _add_months_local(
 
 
 def _shift_date_values(
-    values: np.ndarray, duration: Duration, sign: int, discrete: bool
-) -> np.ndarray:
+    values: np.ndarray,
+    duration: Duration,
+    sign: int,
+    discrete: bool,
+    *,
+    on_invalid: str = "clamp",
+) -> tuple[np.ndarray, np.ndarray]:
     count = _shift_count(values, duration)
     values = np.broadcast_to(values, count)
     unit = duration.chronon.name
@@ -3395,6 +4259,7 @@ def _shift_date_values(
         months = _calendar_month_amounts(duration, count, sign)
 
     out = np.empty(count, dtype=float)
+    invalid = np.zeros(count, dtype=bool)
     for index in range(count):
         value = values[index]
         if _is_missing(value):
@@ -3417,11 +4282,32 @@ def _shift_date_values(
             if not np.isfinite(amount):
                 out[index] = np.nan
                 continue
-            local = _add_months_local(local, amount)
+            year, month, last_day = _month_window(local, amount)
+            if local.day > last_day:
+                if on_invalid in {"reject", "error"}:
+                    invalid[index] = True
+                    out[index] = np.nan
+                    continue
+                if on_invalid != "overflow":
+                    invalid[index] = True
+                if on_invalid == "clamp":
+                    local = local.replace(year=year, month=month, day=last_day)
+                elif on_invalid == "overflow":
+                    local = local.replace(
+                        year=year, month=month, day=1
+                    ) + _dt.timedelta(days=local.day - 1)
+                elif on_invalid == "next":
+                    local = _next_month_start(year, month)
+                elif discrete:  # previous discrete: last day of target month
+                    local = local.replace(year=year, month=month, day=last_day)
+                else:  # previous continuous: next boundary
+                    local = _next_month_start(year, month)
+            else:
+                local = local.replace(year=year, month=month, day=local.day)
 
         shifted = (local.date() - _EPOCH_DATE).days + _day_fraction(local)
         out[index] = np.floor(shifted) if discrete else shifted
-    return out
+    return out, invalid
 
 
 def _local_naive_from_seconds(
@@ -3430,22 +4316,35 @@ def _local_naive_from_seconds(
     return _datetime_from_seconds(value, tz).replace(tzinfo=None)
 
 
+def _local_naive_resolve(
+    value: _dt.datetime,
+    tz: str | None,
+    *,
+    discrete: bool = True,
+    on_invalid: str = "clamp",
+) -> tuple[float, bool]:
+    wall_seconds = value.replace(tzinfo=_dt.timezone.utc).timestamp()
+    if tz in (None, "", "UTC"):
+        return float(wall_seconds), False
+    unit = Unit("second", 1, cal_gregorian, tz)
+    stored, invalid = from_local(
+        unit,
+        np.asarray([float(wall_seconds)]),
+        cal_gregorian,
+        discrete=discrete,
+        on_invalid=on_invalid,
+    )
+    return float(np.asarray(stored)[0]), bool(np.asarray(invalid)[0])
+
+
 def _local_naive_to_seconds(
     value: _dt.datetime, tz: str | None
 ) -> float:
     """Resolve a naive local time to UTC seconds with R's default ``clamp``."""
-    wall_seconds = value.replace(tzinfo=_dt.timezone.utc).timestamp()
-    if tz in (None, "", "UTC"):
-        return float(wall_seconds)
-    unit = Unit("second", 1, cal_gregorian, tz)
-    stored, _ = from_local(
-        unit,
-        np.asarray([float(wall_seconds)]),
-        cal_gregorian,
-        discrete=True,
-        on_invalid="clamp",
+    stored, _ = _local_naive_resolve(
+        value, tz, discrete=True, on_invalid="clamp"
     )
-    return float(np.asarray(stored)[0])
+    return stored
 
 
 def _shift_datetime_values(
@@ -3453,7 +4352,10 @@ def _shift_datetime_values(
     duration: Duration,
     sign: int,
     tz: str | None,
-) -> np.ndarray:
+    *,
+    discrete: bool = True,
+    on_invalid: str = "clamp",
+) -> tuple[np.ndarray, np.ndarray]:
     count = _shift_count(values, duration)
     values = np.broadcast_to(values, count)
     unit = duration.chronon.name
@@ -3467,6 +4369,7 @@ def _shift_datetime_values(
         months = _calendar_month_amounts(duration, count, sign)
 
     out = np.empty(count, dtype=float)
+    invalid = np.zeros(count, dtype=bool)
     for index in range(count):
         value = values[index]
         if _is_missing(value):
@@ -3479,16 +4382,52 @@ def _shift_datetime_values(
             if not np.isfinite(amount):
                 out[index] = np.nan
                 continue
-            local += _dt.timedelta(days=amount * day_factor)
+            local = local + _dt.timedelta(days=amount * day_factor)
         else:
             amount = float(months[index])
             if not np.isfinite(amount):
                 out[index] = np.nan
                 continue
-            local = _add_months_local(local, amount)
+            year, month, last_day = _month_window(local, amount)
+            if local.day > last_day:
+                if on_invalid in {"reject", "error"}:
+                    invalid[index] = True
+                    out[index] = np.nan
+                    continue
+                if on_invalid != "overflow":
+                    invalid[index] = True
+                if on_invalid == "clamp":
+                    local = local.replace(year=year, month=month, day=last_day)
+                elif on_invalid == "overflow":
+                    local = local.replace(
+                        year=year, month=month, day=1
+                    ) + _dt.timedelta(days=local.day - 1)
+                elif on_invalid == "next":
+                    local = _next_month_start(year, month)
+                elif discrete:  # previous discrete: last chronon of target month
+                    local = local.replace(
+                        year=year,
+                        month=month,
+                        day=last_day,
+                        hour=23,
+                        minute=59,
+                        second=59,
+                        microsecond=0,
+                    )
+                else:  # previous continuous: next boundary
+                    local = _next_month_start(year, month)
+            else:
+                local = local.replace(year=year, month=month, day=local.day)
 
-        out[index] = _local_naive_to_seconds(local, tz)
-    return out
+        stored, gap_invalid = _local_naive_resolve(
+            local,
+            tz,
+            discrete=discrete,
+            on_invalid=on_invalid,
+        )
+        out[index] = stored
+        invalid[index] = invalid[index] or gap_invalid
+    return out, invalid
 
 
 def _cycle_offset(

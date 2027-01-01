@@ -24,12 +24,15 @@ import numpy as np
 
 from .predicates import _as_granule
 from .time import (
+    CyclicalFree,
     CyclicalTime,
     Duration,
     LinearTime,
     Mixtime,
     TimeVector,
+    _check_on_invalid,
     _cycle_offset,
+    _signal_invalid,
 )
 from .tzconvert import (
     abbreviation_at,
@@ -119,6 +122,7 @@ def time_compose(
     calendar: Calendar = cal_gregorian,
     on_ambiguous: Any = _AMBIGUOUS_UNSET,
     offset: Any = None,
+    on_invalid: str = "clamp",
 ) -> TimeVector:
     """Compose a time vector from linear and cyclical components.
 
@@ -140,6 +144,7 @@ def time_compose(
             "on_ambiguous must be one of 'earliest', 'latest', 'reject', "
             "or 'error'."
         )
+    _check_on_invalid(on_invalid)
 
     if not components:
         raise ValueError("time_compose() needs at least one component")
@@ -269,13 +274,12 @@ def time_compose(
         # the time zone is dropped just like R's mt_cyclical_free constructor.
         chronon = _drop_unit_timezone(running_chronon)
         cycle = _drop_unit_timezone(root_cycle)
-        return CyclicalTime(
+        return CyclicalFree(
             values,
             chronon,
             cycle,
             discrete=discrete,
             calendar=calendar,
-            timezone=None,
         )
 
     timezone = None if running_chronon.timezone in (None, "") else running_chronon.timezone
@@ -288,6 +292,7 @@ def time_compose(
         on_ambiguous=on_ambiguous,
         ambiguous_chosen=ambiguous_chosen,
         offset=offset,
+        on_invalid=on_invalid,
     )
     return LinearTime(
         values,
@@ -321,6 +326,7 @@ def _compose_resolve_local(
     on_ambiguous: str,
     ambiguous_chosen: bool,
     offset: Any,
+    on_invalid: str = "clamp",
 ) -> np.ndarray:
     local = np.asarray(local_values, dtype=np.float64)
     tz = chronon.timezone
@@ -448,10 +454,11 @@ def _compose_resolve_local(
         calendar,
         tz,
         discrete=discrete,
-        on_invalid="clamp",
+        on_invalid=on_invalid,
         literal_mask=literal,
         literal_values=literal_values,
     )
+    _signal_invalid(invalid, on_invalid)
     return np.asarray(value, dtype=float)
 
 
@@ -766,6 +773,15 @@ def _compose_one(component: Any, calendar) -> dict[str, Any]:
 
     if isinstance(component, Duration):
         raise TypeError("durations are not time_compose() components")
+
+    if isinstance(component, CyclicalFree):
+        assert component.cycle is not None
+        return {
+            "chronon": component.chronon,
+            "cycle": component.cycle,
+            "value": np.asarray(component.values, dtype=float).copy(),
+            "absolute": None,
+        }
 
     if isinstance(component, (LinearTime, CyclicalTime)):
         values = np.asarray(component.values, dtype=float)

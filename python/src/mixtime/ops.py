@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from .time import (
+    CyclicalFree,
     CyclicalTime,
     Duration,
     LinearTime,
@@ -18,6 +19,7 @@ from .time import (
     _MONTHS_PER_UNIT,
     _check_discrete_shift,
     _check_duration_shift,
+    _check_on_invalid,
     _coerce_values,
     _date_from_day,
     _local_naive_from_seconds,
@@ -51,13 +53,30 @@ def time_round(
     return _round_to(x, granule, np.round)
 
 
-def time_shift(x: TimeVector | Mixtime, by: Duration) -> TimeVector | Mixtime:
-    """Shift time points by a duration."""
+def time_shift(
+    x: TimeVector | Mixtime,
+    by: Duration,
+    *,
+    on_invalid: str = "clamp",
+) -> TimeVector | Mixtime:
+    """Shift time points by a duration.
+
+    ``on_invalid`` selects how nonexistent target time points are resolved:
+    ``"clamp"`` (default), ``"previous"``, ``"next"``, ``"overflow"``,
+    ``"reject"`` (warning and ``NA``), or ``"error"``.
+    """
     if not isinstance(by, Duration):
         raise TypeError("time_shift() expects a Duration")
+    _check_on_invalid(on_invalid)
     if isinstance(x, Mixtime):
-        return Mixtime([time_shift(part, by) for part in x.parts])
-    return x + by
+        return Mixtime(
+            [time_shift(part, by, on_invalid=on_invalid) for part in x.parts]
+        )
+    if isinstance(x, Duration):
+        return x + by
+    if isinstance(x, CyclicalFree):
+        return x + by
+    return x._shift_duration(by, 1, on_invalid)
 
 
 def seq(
@@ -66,6 +85,7 @@ def seq(
     by: Any = None,
     *,
     length_out: int | None = None,
+    on_invalid: str = "clamp",
 ) -> TimeVector:
     """Generate a regular sequence of time points.
 
@@ -90,6 +110,7 @@ def seq(
         raise ValueError("Incompatible time chronons in seq()")
     if start.calendar is not end.calendar:
         raise ValueError("seq() does not support mixing calendars")
+    _check_on_invalid(on_invalid)
 
     if length_out is not None:
         if by is not None:
@@ -119,7 +140,9 @@ def seq(
 
     calendar_unit = _calendar_step_unit(by, start)
     if calendar_unit is not None:
-        return _seq_calendar(start, end, calendar_unit)
+        return _seq_calendar(
+            start, end, calendar_unit, on_invalid=on_invalid
+        )
 
     step = _step_in_unit(1 if by is None else by, start)
     if not np.isfinite(step) or step == 0:
@@ -198,7 +221,13 @@ def _calendar_step_unit(by: Any, start: TimeVector) -> Unit | None:
     return unit
 
 
-def _seq_calendar(start: TimeVector, end: TimeVector, unit: Unit) -> TimeVector:
+def _seq_calendar(
+    start: TimeVector,
+    end: TimeVector,
+    unit: Unit,
+    *,
+    on_invalid: str = "clamp",
+) -> TimeVector:
     """Generate a calendar-aware sequence for date/datetime values."""
     amount = float(unit.n)
     direction = 1 if amount > 0 else -1
@@ -219,9 +248,12 @@ def _seq_calendar(start: TimeVector, end: TimeVector, unit: Unit) -> TimeVector:
             step_units,
             step_months,
             direction,
+            on_invalid=on_invalid,
         )
     step_days = step_units * (7.0 if unit.name == "week" else 1.0)
-    return _seq_calendar_days(start, end, step_days, direction)
+    return _seq_calendar_days(
+        start, end, step_days, direction, on_invalid=on_invalid
+    )
 
 
 def _seq_calendar_months(
@@ -231,6 +263,8 @@ def _seq_calendar_months(
     step_units: float,
     step_months: float,
     direction: int,
+    *,
+    on_invalid: str = "clamp",
 ) -> TimeVector:
     """R's month-like sequence alignment and anchor-based shifts."""
     begin = float(start.values[0])
@@ -265,7 +299,9 @@ def _seq_calendar_months(
             discrete=False,
             calendar=start.calendar,
         )
-        values[k] = float((start + duration).values[0])
+        values[k] = float(
+            start._shift_duration(duration, 1, on_invalid).values[0]
+        )
     return start._new(_coerce_values(values, start.discrete))
 
 
@@ -274,6 +310,8 @@ def _seq_calendar_days(
     end: TimeVector,
     step_days: float,
     direction: int,
+    *,
+    on_invalid: str = "clamp",
 ) -> TimeVector:
     """Anchor-based day/week sequences, including DST-safe local shifts."""
     begin = float(start.values[0])
@@ -297,7 +335,9 @@ def _seq_calendar_days(
             discrete=False,
             calendar=start.calendar,
         )
-        values[k] = float((start + duration).values[0])
+        values[k] = float(
+            start._shift_duration(duration, 1, on_invalid).values[0]
+        )
     return start._new(_coerce_values(values, start.discrete))
 
 

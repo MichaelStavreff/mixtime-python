@@ -2199,6 +2199,18 @@
       "result": [false, false]
     },
     {
+      "name": "cyclical_free_month",
+      "result": true
+    },
+    {
+      "name": "cyclical_free_located_month",
+      "result": false
+    },
+    {
+      "name": "cyclical_month_not_free",
+      "result": false
+    },
+    {
       "name": "determinate_year_month",
       "result": false
     },
@@ -3260,6 +3272,496 @@
       "name": "zoned_date_custom",
       "format": "{lin(year)}-{cyc(month,year,label=TRUE,abbreviate=TRUE)}-{cyc(day,month)} {tz(.time)}",
       "formatted": "2024-Jan-15 EST"
+    }
+  ],
+  "cyclical_free": [
+    {
+      "name": "month_positions",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [1, 3, 12],
+      "formatted": ["Jan", "Mar", "Dec"]
+    },
+    {
+      "name": "month_invalid",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [null, null, 3, null],
+      "formatted": ["NA", "NA", "Mar", "NA"]
+    },
+    {
+      "name": "day_of_month_invalid",
+      "kind": "cyclical_free",
+      "chronon": "day",
+      "n": 1,
+      "cycle": "month",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [1, 31, null],
+      "formatted": ["D01", "D31", "NA"]
+    },
+    {
+      "name": "time_of_day_positions",
+      "kind": "cyclical_free",
+      "chronon": "second",
+      "n": 1,
+      "cycle": "day",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [0, 3600, 86399],
+      "formatted": ["00:00:00", "01:00:00", "23:59:59"]
+    },
+    {
+      "name": "week_of_year_positions",
+      "kind": "cyclical_free",
+      "chronon": "week",
+      "n": 1,
+      "cycle": "isoyear",
+      "cycle_n": 1,
+      "calendar": "isoweek",
+      "discrete": true,
+      "values": [1, 3, 53, null],
+      "formatted": ["W01", "W03", "W53", "NA"]
+    },
+    {
+      "name": "month_continuous",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 3.4,
+      "formatted": "Mar"
+    },
+    {
+      "name": "month_shift_wrap",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [12, 1, 2],
+      "formatted": ["Dec", "Jan", "Feb"]
+    },
+    {
+      "name": "month_sub_wrap",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [12, 1],
+      "formatted": ["Dec", "Jan"]
+    },
+    {
+      "name": "month_shift_duration",
+      "kind": "cyclical_free",
+      "chronon": "month",
+      "n": 1,
+      "cycle": "year",
+      "cycle_n": 1,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [1, 2, 3],
+      "formatted": ["Jan", "Feb", "Mar"]
+    },
+    {
+      "name": "month_difference",
+      "kind": "duration",
+      "chronon": "month",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [2, 0],
+      "formatted": ["2 months", "0 months"]
+    },
+    {
+      "name": "day_difference",
+      "kind": "duration",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": [30, 0],
+      "formatted": ["30 days", "0 days"]
+    }
+  ],
+  "cyclical_free_comparisons": [
+    {
+      "name": "free_eq",
+      "result": [false, false, false]
+    },
+    {
+      "name": "free_ne",
+      "result": [true, true, true]
+    },
+    {
+      "name": "free_lt",
+      "result": [false, false, true]
+    },
+    {
+      "name": "free_le",
+      "result": [false, false, true]
+    },
+    {
+      "name": "free_gt",
+      "result": [true, true, false]
+    },
+    {
+      "name": "free_ge",
+      "result": [true, true, false]
+    },
+    {
+      "name": "free_vs_located_eq",
+      "result": true
+    },
+    {
+      "name": "free_vs_located_lt",
+      "result": false
+    }
+  ],
+  "cyclical_free_ordering": [
+    {
+      "name": "months",
+      "formatted": ["Nov", "Dec", "Jan"],
+      "order": [3, 1, 2],
+      "sorted": ["Jan", "Nov", "Dec"],
+      "decreasing": ["Dec", "Nov", "Jan"],
+      "min": "Jan",
+      "max": "Dec"
+    },
+    {
+      "name": "days_of_week",
+      "formatted": ["Sat", "Mon", "Wed"],
+      "order": [2, 3, 1],
+      "sorted": ["Mon", "Wed", "Sat"],
+      "decreasing": ["Sat", "Wed", "Mon"],
+      "min": "Mon",
+      "max": "Sat"
+    }
+  ],
+  "invalid_strategies": [
+    {
+      "name": "date_clamp",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 18686,
+      "formatted": "2021-02-28"
+    },
+    {
+      "name": "date_previous",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 18686,
+      "formatted": "2021-02-28"
+    },
+    {
+      "name": "date_next",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 18687,
+      "formatted": "2021-03-01"
+    },
+    {
+      "name": "date_overflow",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 18689,
+      "formatted": "2021-03-03"
+    },
+    {
+      "name": "date_reject",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": null,
+      "formatted": "NA"
+    },
+    {
+      "name": "date_continuous_clamp",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 18686.5,
+      "formatted": "2021-02-28 50.0%"
+    },
+    {
+      "name": "date_continuous_previous",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 18687,
+      "formatted": "2021-03-01 0.0%"
+    },
+    {
+      "name": "date_continuous_next",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 18687,
+      "formatted": "2021-03-01 0.0%"
+    },
+    {
+      "name": "date_continuous_overflow",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": 18689.5,
+      "formatted": "2021-03-03 50.0%"
+    },
+    {
+      "name": "date_continuous_reject",
+      "kind": "linear",
+      "chronon": "day",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": false,
+      "values": null,
+      "formatted": "NA"
+    },
+    {
+      "name": "datetime_clamp",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1614499200,
+      "formatted": "2021-02-28 08:00:00"
+    },
+    {
+      "name": "datetime_previous",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1614556799,
+      "formatted": "2021-02-28 23:59:59"
+    },
+    {
+      "name": "datetime_next",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1614556800,
+      "formatted": "2021-03-01 00:00:00"
+    },
+    {
+      "name": "datetime_overflow",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1614758400,
+      "formatted": "2021-03-03 08:00:00"
+    },
+    {
+      "name": "datetime_reject",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": null,
+      "formatted": "NA"
+    },
+    {
+      "name": "datetime_gap_clamp",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1710052200,
+      "formatted": "2024-03-10 01:30:00 EST"
+    },
+    {
+      "name": "datetime_gap_previous",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1710053999,
+      "formatted": "2024-03-10 01:59:59 EST"
+    },
+    {
+      "name": "datetime_gap_next",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1710054000,
+      "formatted": "2024-03-10 03:00:00 EDT"
+    },
+    {
+      "name": "datetime_gap_overflow",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 1710055800,
+      "formatted": "2024-03-10 03:30:00 EDT"
+    },
+    {
+      "name": "datetime_gap_reject",
+      "kind": "linear",
+      "chronon": "second",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": null,
+      "formatted": "NA"
+    },
+    {
+      "name": "hour_gap_clamp",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475014,
+      "formatted": "2024-03-10 01h EST"
+    },
+    {
+      "name": "hour_gap_previous",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475014,
+      "formatted": "2024-03-10 01h EST"
+    },
+    {
+      "name": "hour_gap_next",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475015,
+      "formatted": "2024-03-10 03h EDT"
+    },
+    {
+      "name": "hour_gap_overflow",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": 475015,
+      "formatted": "2024-03-10 03h EDT"
+    },
+    {
+      "name": "hour_gap_reject",
+      "kind": "linear",
+      "chronon": "hour",
+      "n": 1,
+      "cycle": null,
+      "cycle_n": null,
+      "calendar": "gregorian",
+      "discrete": true,
+      "values": null,
+      "formatted": "NA"
     }
   ],
   "uniqueness": [

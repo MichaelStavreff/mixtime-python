@@ -120,7 +120,7 @@ class TimeScalar:
     # -- conversion --------------------------------------------------------
     def to_vector(self, values: Iterable[Any] | None = None) -> Any:
         """Return a length-one vector, or a vector using ``values``."""
-        from .time import CyclicalTime, Duration, LinearTime
+        from .time import CyclicalFree, CyclicalTime, Duration, LinearTime
 
         if values is None:
             values = [self._raw_value()]
@@ -133,6 +133,14 @@ class TimeScalar:
         }
         if self.kind == "duration":
             return Duration(values, self.chronon, **kwargs)
+        if self.kind == "cyclical_free":
+            kwargs.pop("timezone", None)
+            return CyclicalFree(
+                values,
+                self.chronon,
+                self.cycle or self.chronon,
+                **kwargs,
+            )
         if self.kind == "cyclical":
             return CyclicalTime(
                 values,

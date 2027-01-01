@@ -32,12 +32,14 @@ from .ops import circsum, seq, time_ceiling, time_floor, time_round, time_shift
 from .predicates import (
     time_is_complete_at,
     time_is_cyclical,
+    time_is_cyclical_free,
     time_is_determinate_at,
     time_is_duration,
     time_is_linear,
 )
 from .scalar import TimeScalar
 from .time import (
+    CyclicalFree,
     CyclicalTime,
     Duration,
     LinearTime,
@@ -83,6 +85,7 @@ __all__ = [
     "TimeVector",
     "TimeScalar",
     "LinearTime",
+    "CyclicalFree",
     "CyclicalTime",
     "Duration",
     "Mixtime",
@@ -138,6 +141,7 @@ __all__ = [
     # predicates
     "time_is_linear",
     "time_is_cyclical",
+    "time_is_cyclical_free",
     "time_is_duration",
     "time_is_determinate_at",
     "time_is_complete_at",

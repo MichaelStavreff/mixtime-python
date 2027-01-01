@@ -168,8 +168,9 @@ and cyclical parts order by position within their shared cycle. `sort()` drops
 missing values by default (as R does); pass `na_position="first"` or `"last"`
 to keep them. `TimeVector.min()`/`max()` and `Mixtime.min()`/`max()` follow the
 same proxy ordering and return the actual selected element as a `TimeScalar`,
-preserving its chronon, kind, and discreteness. They skip missing values by
-default; pass `skipna=False` for R's `na.rm = FALSE` behaviour.
+preserving its chronon, kind, and discreteness. Missing values propagate by
+default, matching R's `min(..., na.rm = FALSE)`; pass `skipna=True` to skip
+them.
 
 ## pandas interop
 
@@ -297,7 +298,9 @@ Gregorian chronon values and default formatted output.
   shifts clamp the day to the target month (`2024-01-31 + months(1)` becomes
   `2024-02-29`). A local time skipped by a DST gap clamps backward by the gap,
   and an ambiguous local time resolves to its first occurrence. These are R's
-  defaults (`on_invalid = "clamp"`); the other `on_invalid` modes and R's
+  defaults (`on_invalid = "clamp"`); pass `on_invalid=` to `time_shift()`,
+  `seq()`, or `time_compose()` for `"previous"`, `"next"`, `"overflow"`,
+  `"reject"` (warning + `NA`), or `"error"`. R's global
   `mixtime.on_invalid`/`mixtime.on_ambiguous` options are not exposed. Shifts
   that require a fractional month (including fractional quarters) raise
   `NotImplementedError`; fractional day/week shifts are supported, and
@@ -434,27 +437,30 @@ Gregorian chronon values and default formatted output.
   `offset` (duration or abbreviation), then `on_ambiguous` (defaulting to
   earliest and warning unless explicitly passed, matching R's
   `mixtime.on_ambiguous` option behavior without exposing global options).
-  Skipped local times use the `"clamp"` strategy with `offset` giving the
-  literal instant; Python does not expose R's `on_invalid` option. A chain
-  without `lin()` drops the timezone and stores the compositional cycle offset
-  in a `CyclicalTime` (matching R's free cyclical values/formatting for the
-  tested Gregorian labels, while free arithmetic/predicates remain Phase B).
+  Skipped local times use `on_invalid=` (default `"clamp"`), with `offset`
+  giving the literal instant. A chain without `lin()` returns
+  :class:`~mixtime.CyclicalFree` after dropping the timezone, matching R's
+  underspecified free cyclical values/formatting.
 - **Indeterminate conversions.** Discrete conversions whose target chronon
   does not nest within the source (for example week to day or month to day)
   raise `ValueError("... temporally indeterminate")`, matching R 0.5.2's
   error behavior. Continuous values are instants and convert freely. Python
   uses `ValueError` rather than R's `mixtime_error_indeterminate` condition
   class.
-- **Unported 0.5.x surface.** Python does not yet implement underspecified
-  cyclical time (`mt_cyclical_free`; bare numeric cyclical input is still read
-  as absolute chronon counts rather than a free cycle position),
-  `time_is_cyclical_free()`, free cyclical arithmetic/predicates,
+- **Free cyclical time.** Bare numeric cyclical constructors (for example
+  `month_of_year(3)`) create `CyclicalFree` (R's `mt_cyclical_free`) with
+  0-based raw offsets, label-start-aware `as_numeric()`, R formatting,
+  wrapping shifts for fixed cycles, free subtraction, total-order comparisons
+  (including against located cyclical values), ordering, and
+  `time_is_cyclical_free()`. Variable cycles raise for shifts; free `seq()` and
+  math/summary helpers remain unported.
+- **Unported 0.5.x surface.** Python does not yet implement
   `chronon_traverse()`, `chronon_cardinality_is_fixed()`, the unit scheme API
   (`unit_labels`, `unit_scheme`, `vocab`), the `dur()` duration format/parse
-  token, `time_compose(on_invalid=)`/global `mixtime.on_invalid` and
-  `mixtime.on_ambiguous` options, `sort(align_discrete=)`, or the remaining
-  zoo/tsibble coercion helpers. These are deferred to Phase B; the shared
-  Gregorian behavior ported here is pinned against R 0.5.2 fixtures.
+  token, global `mixtime.on_invalid` and `mixtime.on_ambiguous` options,
+  `sort(align_discrete=)`, free cyclical sequence/math summaries, or the
+  remaining zoo/tsibble coercion helpers. These are deferred to Phase B; the
+  shared Gregorian behavior ported here is pinned against R 0.5.2 fixtures.
 - **Comparison operands.** Time points use R's half-open interval rule, so a
   discrete month is not equal to its first day and ordering is interval-based
   across chronons. `Mixtime` comparisons are element-wise, broadcast a
@@ -470,10 +476,11 @@ Gregorian chronon values and default formatted output.
   value are `False`. Comparing a vector or `Mixtime` with `None`, `NaN`, or
   `pd.NA` is an element-wise missing comparison: `x == None` is `True` exactly
   where `x` is missing. R returns a logical `NA` instead.
-- **min/max missing values.** `Mixtime.min()`/`max()` default to
-  `skipna=True`; R's `min()`/`max()` default to `na.rm = FALSE` and return
-  `NA` when any value is missing. Pass `skipna=False` for R's default. Empty
-  containers raise `ValueError` rather than returning R's `Inf`/`-Inf`.
+- **min/max missing values.** `TimeVector.min()`/`max()` and
+  `Mixtime.min()`/`max()` default to `skipna=False`, matching R's
+  `na.rm = FALSE`; pass `skipna=True` to skip missing values. pandas'
+  `Series.min()`/`max()` still follow pandas' own `skipna=True` default.
+  Empty containers raise `ValueError` rather than returning R's `Inf`/`-Inf`.
 - **Missing values.** Missing time values are represented by `NaN` in a float
   array and formatted as `"NA"`; `TimeScalar` stores missing as `None`.
   pandas `pd.NA` and `NaT` normalize to missing. R distinguishes typed `NA`
