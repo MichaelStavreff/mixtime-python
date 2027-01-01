@@ -10,7 +10,8 @@ timezone handling are Python.
 > calendar-aware sequences, arithmetic, DST-aware calendar shifts,
 > timezone-aware `datetime` and all other chronons, timezone name/offset helpers
 > and transitions, type and completeness predicates, timezone-aware component
-> extraction/composition with DST ambiguity/offset resolution, chronon bounds,
+> extraction/composition with DST ambiguity/offset resolution, underspecified
+> free cyclical time, configurable `on_invalid` strategies, chronon bounds,
 > circular sums, scalar values, and an optional pandas `"mixtime"` extension
 > dtype for Series/DataFrame columns, including Arrow/Parquet round-trips.
 > Non-Gregorian calendars, astronomical calendars, and the full R format-token
@@ -113,16 +114,19 @@ print(dates.format())   # ['2024-01-15', '2024-02-29']
 
 Constructors accept strings, `datetime.date`, `datetime.datetime`,
 `numpy.datetime64`, existing time vectors, and one-dimensional pandas
-`Series`/`Index` objects. Numeric
-input is interpreted as chronon counts since the Unix epoch, except Gregorian
-`year()` where numeric input is a calendar year (`year(2024)` is year 2024,
-stored as 54 years since 1970, matching R). Integer counts,
-strings, and temporal objects default to discrete chronons; floating-point
-counts default to continuous chronons. Pass `discrete=` explicitly to override
-that inference.
+`Series`/`Index` objects. For linear time vectors, numeric input is interpreted
+as chronon counts since the Unix epoch, except Gregorian `year()` where numeric
+input is a calendar year (`year(2024)` is year 2024, stored as 54 years since
+1970, matching R). For cyclical constructors, numeric input creates
+underspecified free cyclical time using the cycle's display position (for
+example `month_of_year(3)` is March), matching R 0.5.2; out-of-range positions
+become `NA`. Integer counts, strings, and temporal objects default to discrete
+chronons; floating-point counts default to continuous chronons. Pass
+`discrete=` explicitly to override that inference.
 
-Values are stored as chronon counts in `.values`. Cyclical time stores absolute
-chronon counts there; use `.as_numeric()` for R's `as.numeric()` view, which is
+Values are stored as chronon counts in `.values`. Located cyclical time stores
+absolute chronon counts there, while free cyclical time stores the raw 0-based
+within-cycle offset; use `.as_numeric()` for R's `as.numeric()` view, which is
 the position within the cycle offset by the label start (`month_of_year` is
 1-based, `time_of_day` is 0-based).
 
@@ -137,6 +141,11 @@ print(mt.month_of_year(when).as_numeric()) # [1, 2, 12]
 print(mt.day_of_week(when).format())       # ['Mon', 'Thu', 'Tue']
 print(mt.day_of_year(when).format())       # ['D15', 'D60', 'D366']
 print(mt.week_of_year(when).format())      # ['W03', 'W09', 'W01']
+
+# Numeric positions are underspecified (free) cyclical time
+print(mt.month_of_year(3).format())        # ['Mar']
+print(mt.month_of_year(13).format())       # ['NA']
+print(mt.time_is_cyclical_free(mt.month_of_year(3)))  # [ True]
 ```
 
 ### Durations, arithmetic, rounding, and sequences
@@ -186,9 +195,10 @@ print((mt.date("2024-01-31") + mt.months(1)).format())  # ['2024-02-29']
 
 DST gaps and ambiguous local times use R's default clamp behavior: a skipped
 local time moves back by the gap, and an ambiguous time resolves to its first
-occurrence. Shifts requiring a fractional month (including fractional
-quarters) are not implemented; fractional years that resolve to whole months
-are allowed.
+occurrence. Pass `on_invalid=` to `time_shift()`, `seq()`, or `time_compose()`
+for `"previous"`, `"next"`, `"overflow"`, `"reject"` (warning and `NA`), or
+`"error"`. Shifts requiring a fractional month (including fractional quarters)
+are not implemented; fractional years that resolve to whole months are allowed.
 
 ### Mixed granularity
 

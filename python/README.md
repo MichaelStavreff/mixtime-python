@@ -10,7 +10,10 @@ the time model, parsing, formatting, timezones, and the low-level NumPy kernel.
 - `mixtime.yearmonth`, `yearquarter`, `yearweek`, `date`, `datetime` create
   linear time vectors.
 - `mixtime.month_of_year`, `day_of_year`, `day_of_month`, `day_of_week`,
-  `week_of_year`, `time_of_day` create cyclical time vectors.
+  `week_of_year`, `time_of_day` create cyclical time vectors; numeric input
+  creates underspecified `CyclicalFree` positions (R 0.5.2
+  `mt_cyclical_free`), while strings/temporal input creates located cyclical
+  time.
 - `mixtime.years`, `quarters`, `months`, `weeks`, `days`, `hours`, `minutes`,
   `seconds`, `milliseconds` create durations.
 - `mixtime.mixtime(...)` combines vectors of different granularities.
@@ -23,17 +26,19 @@ the time model, parsing, formatting, timezones, and the low-level NumPy kernel.
   round-trips; pandas and pyarrow are not required by the core package.
 - `mixtime.time_floor`, `time_ceiling`, `time_round`, `seq`, and `time_shift`
   provide calendar-aware operations, including DST-aware day/week shifts,
-  clamped month/quarter/year shifts, context-aware sub-day exact shifts, and
-  calendar-aware sequences on `date` and `datetime`.
-- `mixtime.time_is_linear`, `time_is_cyclical`, `time_is_duration`,
-  `time_is_determinate_at`, and `time_is_complete_at` inspect vector type and
-  granularity.
+  clamped month/quarter/year shifts, context-aware sub-day exact shifts,
+  calendar-aware sequences on `date` and `datetime`, and `on_invalid=`
+  strategies for invalid dates and DST gaps.
+- `mixtime.time_is_linear`, `time_is_cyclical`, `time_is_cyclical_free`,
+  `time_is_duration`, `time_is_determinate_at`, and `time_is_complete_at`
+  inspect vector type and granularity.
 - `mixtime.lin`, `cyc`, `time_components`, and `time_compose` extract and
   rebuild Gregorian linear/cyclical components, including timezone-aware
   components and DST ambiguity/offset resolution in `time_compose()`.
 - `mixtime.chronon_glb`, `chronon_lub`, and deprecated warning alias
-  `chronon_common` select a common Gregorian chronon; `mixtime.circsum` sums
-  circular windows.
+  `chronon_common` select a common Gregorian chronon;
+  `mixtime.chronon_cardinality_is_fixed` tests for context-independent
+  cardinality; `mixtime.circsum` sums circular windows.
 - `TimeVector.as_numeric()` and `Mixtime.as_numeric()` return R 0.5.2's
   `as.numeric()` view: raw chronon counts for linear/duration time and
   label-offset cycle positions for cyclical time.
@@ -48,10 +53,11 @@ the time model, parsing, formatting, timezones, and the low-level NumPy kernel.
 
 Time points are stored as chronon counts since 1970-01-01. Durations store plain
 counts of their unit. `values` is a NumPy array; `format()` returns a list of
-strings. For cyclical time `.values` stores the raw absolute chronons, while
-`.as_numeric()` returns the position within the cycle offset by its label start
-(1-based for months/days, 0-based for time of day), matching R 0.5.2's
-`as.numeric()`. Timezone-aware chronons follow R 0.5.2's bucket storage:
+strings. Located cyclical time stores raw absolute chronons in `.values`, while
+free cyclical time stores the raw 0-based within-cycle offset; `.as_numeric()`
+returns the position within the cycle offset by its label start (1-based for
+months/days, 0-based for time of day), matching R 0.5.2's `as.numeric()`.
+Timezone-aware chronons follow R 0.5.2's bucket storage:
 `datetime` seconds store UTC epoch seconds, while longer civil chronons store
 absolute bucket indices tied to the zone's local labels, so local wall-clock
 display and UTC offsets are resolved through the timezone context rather than
@@ -108,6 +114,12 @@ when = mt.month_of_year("2024-03")
 print(mt.time_chronon(when))  # 1 month
 print(mt.time_cycle(when))    # 1 year
 print(mt.time_calendar(when).name)  # gregorian
+
+free = mt.month_of_year(3)
+print(free.format())          # ['Mar']
+print(free.as_numeric())      # [3.]
+print(mt.time_is_cyclical_free(free))  # [ True]
+print(mt.chronon_cardinality_is_fixed(mt.cal_gregorian.month, mt.cal_gregorian.year))  # True
 
 ny = mt.datetime("2024-07-15 12:00:00", tz="America/New_York")
 print(mt.tz_name(ny))             # ['America/New_York']
